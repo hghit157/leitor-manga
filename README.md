@@ -23,15 +23,19 @@ projeto MultiFontes.
   "Meus animes" (progresso de episódios com botões +/−), chips de tema
   e grade de categorias.
 - **Biblioteca local** — favoritos, histórico e "Continuar lendo" (Room),
-  com contagem de obras ("261 obras") e de capítulos por obra ("53
-  caps." no cartão, total e não lidos nos detalhes), separação Mangás ×
-  Animes (chips Todas | Mangás | Animes), ordenação (título,
-  recentes, mais lidos), filtro (todas, não lidas, em andamento, só
-  baixados) e grade/lista. Secção "Novidades" nos Ajustes com o que
-  mudou em cada versão.
+  com o total de obras sempre visível no cabeçalho ("272 obras") e a
+  contagem nos chips, separação Mangás × Animes (chips Todas | Mangás |
+  Animes) e categorias próprias editáveis (criar, renomear, apagar;
+  segurar o dedo numa obra para atribuir a categoria), selo do capítulo
+  por cima da capa ("Cap. 52" se já leu, "352 caps" se ainda não),
+  contagem de capítulos por obra ("53 caps." no cartão, total e não
+  lidos nos detalhes), ordenação (título, recentes, mais lidos), filtro
+  (todas, não lidas, em andamento, só baixados) e grade/lista. Secção
+  "Novidades" nos Ajustes com o que mudou em cada versão.
 - **Configurações** — tema escuro/claro/sistema, cor de destaque (violeta,
   rosa, verde-água, âmbar), idioma (português/inglês), layout e direção
-  de leitura, imagem de fundo personalizada.
+  de leitura, imagem de fundo personalizada (corrigida na 1.3.2: aparece
+  logo que é escolhida e continua depois de reiniciar o app).
 - **Backup** — exporta/importa a biblioteca em JSON e importa backup do
   Komikku/Tachiyomi (.tachibk): obras de MangaFlix, Manhastro, Vegitoons,
   Império da Britânia, MangaFire e GoldenManga entram como favoritos +
@@ -86,9 +90,12 @@ antes do build.
   página do player direto no WebView; se o embed falhar (ex.: 404),
   cai sozinho para a página do episódio, e se essa também falhar mostra
   o erro com "Tentar de novo" e "Abrir no navegador". O app captura o
-  stream (.m3u8/.mp4) em runtime e toca no player próprio
+  stream (.m3u8/.mp4) em runtime — desde a 1.3.2 com sondas JS no player
+  do site (vídeo, recursos carregados e HTML), classificação do link e
+  cabeçalhos/cookies do player — e toca no player próprio
   (ExoPlayer/Media3 1.6.1) dentro do app; se o player do app falhar,
-  volta ao player do site. O host não tem API pública para resolver o
+  volta ao player do site e mostra o erro real. Se o stream não for
+  detetável (ex.: player por blob/MSE), só aparece o player do site.
   token num link direto, por isso não há link sem o player carregar: se
   o stream não for detetado, só o player do site aparece. O link pode
   ser assinado e expirar — é capturado na hora, por episódio. O Arc

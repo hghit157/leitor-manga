@@ -1,15 +1,35 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-> Estado em 14/12/2026 (~10:25): **1.3.1 PRONTA PARA PUBLICAR — código
+> Estado em 14/12/2026 (~11:00): **1.3.2 PRONTA PARA PUBLICAR — código
 > completo local, compile-check limpo (só cascata de classpath), A
-> PUBLICAR.** Correção somente, a pedido do usuário: player próprio
-> (ExoPlayer/Media3 1.6.1) no lugar do Arc Player (removido por
-> decisão dele) + separação Mangás × Animes na Biblioteca. A 1.3.0 foi
-> entregue ao usuário às ~10:00 de hoje (`~/workspace/leitor-1.3.0.apk`,
-> run 49302456990). Falta: subir a 1.3.1 ao repo pelo navegador do
-> celular (lista COMPLETA de 9 ficheiros no passo a passo abaixo),
+> PUBLICAR.** Revisão pedida pelo usuário após testar a 1.3.1, 5
+> achados, todos corrigidos: (1) player do app — a captura da 1.3.1
+> era fraca (só shouldInterceptRequest + `<video>`; o host carrega o
+> stream por JS/blob/MSE, o primeiro .mp4/.m3u8 envenenava o stream,
+> faltavam os cookies do host do player e o mimeType) — agora sondas
+> JS repetidas (vídeo, performance resources, HTML), classificação do
+> link, cookies dos dois hosts + Referer/Origin, mimeType explícito
+> (HLS/DASH/MP4/WebM) com 2ª tentativa como HLS, erro real visível, e
+> sem stream detetável o player do app nem aparece (fica o do site);
+> (2) imagem de fundo — o Scaffold opaco do NavGraph tapava a imagem
+> em todas as telas — agora fundo transparente, releitura na hora de
+> escolher, pré-visualização e erro visível; (3) categorias editáveis
+> na Biblioteca (criar/renomear/apagar, atribuir com toque longo,
+> "Sem categoria" por defeito); (4) selo do capítulo por cima da capa
+> ("Cap. 52" / "Ep. 12" se já leu, "352 caps" se não); (5) total da
+> biblioteca sempre no cabeçalho ("272 obras") + contagens nos chips.
+> Banco v4→v5 (tabela `categories` + `favorites.categoryId`). A 1.3.1
+> foi entregue ao usuário às ~10:41 de hoje
+> (`~/workspace/leitor-1.3.1.apk`, run #71). Falta: subir a 1.3.2 ao
+> repo (lista COMPLETA de 16 ficheiros no passo a passo abaixo),
 > esperar o Actions, baixar e verificar a APK
-> (`~/workspace/leitor-1.3.1.apk`).
+> (`~/workspace/leitor-1.3.2.apk`). Compile-check: 2.811 erros, todos
+> em cascata (2.618 na 1.3.1), 0 de sintaxe, 0 smart cast, 0 em
+> símbolos novos; 3 erros reais apanhados e corrigidos na integração
+> (import de CategoryEntity em falta no LibraryRepository + 2 smart
+> casts em PlayerScreen, mesmo padrão da 1.3.0); `setMediaItem`
+> confirmado por javap (Player.setMediaItem existe na Media3 1.6.1 —
+> o erro no check é cascata do `remember` fora do classpath).
 >
 > Diagnóstico do player (1.3.1, confirmado no código): o WebView não
 > tinha `mixedContentMode` (defeito bloqueia HTTP dentro de HTTPS em
@@ -566,6 +586,59 @@ Lições de build registradas nas seções abaixo.
 - O cache do Gradle no workflow está desativado (`cache-disabled: true`)
   — dois builds falharam na resolução do plugin KSP com cache ligado.
 
+## Passo a passo para publicar a 1.3.2
+
+1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
+   celular, logado, sem aprovações por arquivo — o mesmo caminho usado
+   na 1.0.0–1.3.1 (o navegador do celular pode estar indisponível; na
+   1.3.1 o upload correu pelo navegador na nuvem, Environment 1, já
+   logado como hghit157 — também serve). **Lista COMPLETA da 1.3.2
+   (16 ficheiros):**
+   `ui/screens/PlayerScreen.kt`, `data/settings/BackgroundStore.kt`
+   (criar no repo se ainda não existir), `ui/screens/AppBackground.kt`,
+   `ui/screens/BackgroundSettings.kt`, `ui/nav/NavGraph.kt`,
+   `db/Entities.kt`, `db/AppDatabase.kt` (banco v5),
+   `db/DatabaseProvider.kt`, `db/LibraryDao.kt`,
+   `data/repo/LibraryRepository.kt`, `ui/screens/WorkCard.kt`,
+   `ui/screens/LibraryScreen.kt`, `data/Changelog.kt`,
+   `app/build.gradle.kts` (versionCode 6, versionName "1.3.2"),
+   `README.md`, `STATUS.md`. Os `.kt` ficam em
+   `app/src/main/kotlin/com/multifontes/leitor/`; `build.gradle.kts`
+   existe na raiz E em `app/` — são ficheiros diferentes, subir só o
+   de `app/`.
+   **NÃO subir** `res/drawable/*.webp` (capa e ícone novos do usuário
+   já estão certos no repo) nem `STATUS-1.2.0-fontes.md` /
+   `STATUS-1.2.0-player.md` (relatórios locais de pesquisa, ficam fora
+   do repo). Nada apagado, keystore e workflow intactos.
+2. Esperar o Actions ("Build APK") e baixar o artefacto
+   `leitor-debug-apk` (nightly.link:
+   `https://nightly.link/hghit157/leitor-manga/workflows/build-apk.yml/main/leitor-debug-apk.zip`).
+3. Verificar a APK antes de instalar: package
+   `com.multifontes.leitor`, versionName 1.3.2, versionCode 6,
+   assinatura com SHA-256 `B7731E47...F7484F` (a da keystore fixa — usar
+   androguard `APK.get_certificates_der_v2()`, nunca um parser v2
+   manual), tamanho plausível (~20–25 MB). Guardar em
+   `~/workspace/leitor-1.3.2.apk`.
+4. Instalar por cima da 1.3.1 (mesma assinatura, atualiza direto) e
+   testar os 5 itens: (a) abrir um episódio de anime — esperado: ou o
+   vídeo toca no player do app ("A tocar no player do app."), ou toca
+   no player do site sem o botão do app aparecer; se falhar, anotar a
+   mensagem exata do erro (agora traz o código real, ex.
+   `ERROR_CODE_IO_...`); (b) Configurações → Fundo personalizado →
+   escolher imagem — aparece logo nas Configurações e atrás de todas
+   as telas sem reiniciar; fechar o app por completo e reabrir: a
+   imagem continua lá; testar nos temas claro e escuro; (c) Biblioteca
+   → "Gerir" — criar, renomear e apagar uma categoria; segurar o dedo
+   num cartão → atribuir categoria; apagar a categoria não apaga as
+   obras (ficam em "Sem categoria"); (d) selo por cima da capa:
+   "Cap. N" (lido) ou "N caps" (nunca lido); (e) cabeçalho sempre com
+   o total ("272 obras") e contagens nos chips; confirmar que a
+   biblioteca (favoritos, progresso, histórico) sobreviveu à
+   atualização (migração v4→v5).
+5. Avisar o usuário com a APK e os passos de teste. O Arc Player já
+   não é usado nem mencionado (só fica o histórico no Changelog da
+   1.2.0/1.3.0 e um comentário no PlayerScreen).
+
 ## Passo a passo para publicar a 1.3.1
 
 1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
@@ -657,3 +730,33 @@ Lições de build registradas nas seções abaixo.
    o Arc Player — o ficheiro dele é um pacote dividido e pode precisar
    de instalador tipo APKMirror Installer/SAI, não de abrir o .apk+
    direto).
+
+## 1.3.2 — Biblioteca: categorias editáveis, selo do capítulo na capa, total sempre visível (trabalho do item 3/4/5, 14/12/2026)
+
+Escopo exato: só a Biblioteca. Player não mexido (outro trabalhador).
+Banco v4→v5 (migração MIGRATION_4_5, sem perda de dados): tabela nova
+`categories` (id, name único, createdAt) + `favorites.categoryId`
+(null = "Sem categoria"). Apagar uma categoria só limpa a ligação —
+as obras ficam em "Sem categoria", nunca são apagadas.
+- Item 3: chips de categoria na aba Favoritos (Todas + cada categoria com
+  contagem + Sem categoria) + botão "Gerir" (criar/renomear/apagar);
+  toque longo num cartão abre o diálogo para atribuir a categoria da obra.
+  Filtros Mangás/Animes continuam como estão; a categoria é um filtro
+  adicional que combina com eles. Seleção de categoria guardada nas
+  preferências da Biblioteca.
+- Item 4: selo por cima da capa de cada cartão — "Cap. 52" (ou "Ep. 12"
+  para animes) quando já leu, senão o total ("352 caps"); o "N caps."
+  por baixo do cartão continua.
+- Item 5: o total da biblioteca aparece sempre no cabeçalho ("272 obras"),
+  nas duas abas; com filtro ativo mostra também "N a mostrar"; na aba
+  Histórico mostra "272 obras · N itens no histórico". Os chips
+  Todas/Mangás/Animes e os chips de categoria mostram a contagem.
+Ficheiros: `db/Entities.kt`, `db/AppDatabase.kt` (versão 5),
+`db/DatabaseProvider.kt`, `db/LibraryDao.kt`,
+`data/repo/LibraryRepository.kt`, `ui/screens/WorkCard.kt`
+(parâmetros novos `badgeText` e `onLongClick`, opcionais — os outros
+usos do WorkCard não mudam), `ui/screens/LibraryScreen.kt`,
+`data/Changelog.kt` (entrada 1.3.2). NÃO mexido: `build.gradle.kts`
+(versionCode/versionName ficam com o coordenador), drawables da Alice,
+PlayerScreen/DetailsScreen. Compile-check fica com o coordenador
+(sem Android SDK nesta VM).
