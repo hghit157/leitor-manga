@@ -1,15 +1,18 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-> Estado em 14/12/2026 (~09:00): **1.2.0 PRONTA PARA PUBLICAR — código
+> Estado em 14/12/2026 (~13:40): **1.3.0 PRONTA PARA PUBLICAR — código
 > completo local, compile-check da camada de dados limpo, A PUBLICAR.**
-> A 1.1.0 já foi entregue ao usuário às ~08:00 de hoje
-> (`~/workspace/leitor-1.1.0.apk`, run 49279623396). A 1.2.0 inclui
-> TUDO: player com Arc, tracker de anime, banco v2/v3, contagem,
-> Novidades, 3 fontes novas (Vegitoons, Império, MangaFire — importador
-> com 365 obras) e downloads offline. Falta: subir a 1.2.0 ao repo pelo
-> navegador do celular (lista COMPLETA de 33 ficheiros no passo a passo
-> abaixo — a lista antiga estava incompleta), esperar o Actions, baixar
-> e verificar a APK (`~/workspace/leitor-1.2.0.apk`).
+> A 1.2.0 foi entregue ao usuário às ~08:56 de hoje
+> (`~/workspace/leitor-1.2.0.apk`, run 49290050680). A 1.3.0 corrige os
+> 3 bugs que ele achou no teste (player 404, "Nenhum capítulo
+> encontrado" em TODOS os favoritos do backup, capas em branco) e traz:
+> normalização dos ids de obra (importação + favoritos antigos),
+> GoldenManga implementada (site morto — erro claro, não lista vazia),
+> player com fallback + painel de erro, contagem de capítulos nos
+> cartões e nos detalhes (banco v4), importador com 499 obras. Falta:
+> subir a 1.3.0 ao repo pelo navegador do celular (lista COMPLETA de 23
+> ficheiros no passo a passo abaixo), esperar o Actions, baixar e
+> verificar a APK (`~/workspace/leitor-1.3.0.apk`).
 >
 > Tentativa de upload às 08:14 (sessão privada da manhã) FALHOU sem
 > enviar nada: o navegador dessa sessão estava em modo só de leitura,
@@ -26,6 +29,152 @@
 > (736×1313, WebP). Às 08:20 ele pediu o ícone também: o
 > `ic_launcher_foreground.webp` agora é um recorte quadrado da mesma
 > imagem (rosto + ombros, 432×432), no lugar do recorte da Alice.
+
+## Novidades da 1.3.0 (14/12/2026, manhã)
+
+O usuário testou a 1.2.0 no celular e achou 3 bugs (prints 09:02):
+player com 404 nginx, detalhes do Warble com "Nenhum capítulo
+encontrado", biblioteca com capas em branco. Investigando, o bug dos
+capítulos era SISTÊMICO: TODOS os favoritos vindos do backup davam
+"Nenhum capítulo encontrado", não só o Warble.
+
+### Bug sistêmico dos ids — CAUSA E CORREÇÃO (prioridade máxima)
+- **Causa:** o `BackupManager.importTachibk` guardava `Work(id =
+  work.url)` — o caminho do site no backup — mas cada `details()`
+  espera o id próprio da API. MangaFlix: `/br/manga/<hex>` vs
+  `/mangas/<hex>` (404); Manhastro: `/manga/<num>` vs
+  `/dados?manga_id=<num>` (devolvia OUTRA obra errada e 404 nos
+  capítulos); Vegitoons: `/obra/<num>` vs `/obras/<num>` (404);
+  MangaFire: `/manga/<slug>.<hid>` e `/title/<hid>-<slug>` vs
+  `/titles/<hid>`; Império: `/obra/<num>?slug=...` e `/manga/<slug>/`
+  (sem id numérico — 11 obras) vs `/obras/<num>`.
+- **Correção, dois lados** (`data/api/WorkIdNormalizer.kt` novo):
+  (a) na importação o id já nasce o da API e `detailUrl` guarda o
+  caminho do backup; (b) nos favoritos JÁ importados (272 obras) a
+  normalização acontece só no momento da chamada
+  (`DetailsScreen.load()` normaliza para a API e repõe o id guardado
+  na UI) — as chaves `"FONTE:id"` NÃO mudam, sem migração e sem
+  duplicar favoritos. Formato desconhecido devolve o valor intacto,
+  nunca inventa id. Manhastro e Império ganharam fallback por busca de
+  título quando o id é slug (best-effort, 1º resultado).
+- **Verificação ao vivo (VM, 14/12):** MangaFlix Warble `6514455a...`
+  → 18 caps; Manhastro `24538` → 352 caps, `21171` → 23 caps; Vegitoons
+  `5281` → 110 caps; MangaFire `kkq84` → 79 caps pt-br; Império `1491`
+  → 127 caps. Lógica validada por porte em Python contra as 272 obras
+  do backup limpo + 365 do 09-27.
+- **Capas em branco:** só o Império — 11 capas no domínio antigo
+  `imperiodabritannia.com` (morto); 261 das 272 capas do backup limpo
+  devolvem 200 e passam como estão. `normalizeCoverUrl()` descarta as
+  do domínio morto na importação; a capa certa vem da API quando a obra
+  é aberta e agora é persistida no favorito (`LibraryDao`
+  `updateFavoriteCover`, só quando a guardada está vazia).
+
+### GoldenManga — site MORTO (a 1.2.0 estava certa)
+- Verificado ao vivo de novo em 14/12 por três vias: `goldenmanga.top`
+  devolve 200 mas é página de domínio à venda (abovedomains.com);
+  `goldenmangas.online` sem DNS; `goldenmangas.top` parking;
+  `goldenmangas.com` "data has been migrated". O id
+  6858719406079923084 foi confirmado no código da extensão oficial
+  antiga (commit 14/04/2021, baseUrl `goldenmangas.top`) — não está no
+  índice Keiyoushi atual.
+- **Cliente implementado mesmo assim** (`data/api/GoldenMangaApi.kt`,
+  418 linhas, portado da extensão oficial, parsing por regex — o
+  projeto não tem Jsoup): popular/últimos/busca/detalhe/capítulos/
+  páginas, rate limit 1 req/s, e `checkNotParked()` que lança erro
+  claro ("site fora do ar — domínio à venda") em vez de lista vazia.
+  Testado OFFLINE com espelho em Python dos regexes + dados reais do
+  Warble no backup (53 capítulos 0–52 OK). Se o site voltar noutro
+  domínio, basta trocar o `baseUrl`.
+- **O Warble do usuário é o da GoldenManga** (53 capítulos, lido até o
+  52) — e o site morreu, por isso NÃO há como listar nem ler os
+  capítulos dele hoje: as imagens também estavam no domínio morto. O
+  app agora mostra "site fora do ar" em vez de "Nenhum capítulo
+  encontrado." (há uma segunda Warble no backup, da MangaFlix, com 18
+  caps — essa funciona depois da correção dos ids). Segundo id
+  GoldenManga `7352666952210577708` (35 obras `/mangabr/`): não é o id
+  da extensão oficial — fora, por resolver noutro lado.
+
+### Player 404 (`PlayerScreen.kt`, 406 → 549 linhas)
+- O `onReceivedError` antigo só cobre falha de rede; um 404 HTTP cai
+  no `onReceivedHttpError`, que não existia — por isso o player ficava
+  parado. Agora: deteta 404/outros erros HTTP só do frame principal;
+  quando o `embedUrl` falha, carrega o `pageUrl` automaticamente
+  (máximo 1 fallback); se falhar também, mostra painel de erro com o
+  código ("Erro 404"), "Tentar de novo" e "Abrir no navegador".
+  `shouldInterceptRequest` (captura do stream) e o botão "Assistir no
+  Arc Player" intactos. Não dá para testar da VM (Cloudflare 403) — só
+  no celular.
+
+### Contagem de capítulos + banco v4
+- Cartões da Biblioteca mostram "N caps." (`FavoriteCard`); detalhes
+  mostram "53 capítulos · 12 não lidos" / "Em dia" (via lista buscada)
+  e episódios "N episódios".
+- **Banco v3 → v4** (`MIGRATION_3_4`): `favorites.totalChapters`
+  (nasce 0 = desconhecido). Preenchido na importação
+  (`TachibkWork.totalChapters`) e quando a obra é aberta nos detalhes
+  (`updateFavoriteDetails`); a capa também é preenchida aí quando a
+  guardada está vazia. `Work.totalChapters` (default 0) e
+  `LibraryRepository.toggleFavorite` mapeiam o campo.
+- **Vazio × erro nos detalhes** (modelo do Komikku): `DetailsUiState`
+  ganhou `chaptersError`/`episodesError`. Falha de rede/fonte morta
+  mostra a mensagem + "Tentar de novo"; "Nenhum capítulo encontrado."
+  só aparece quando o carregamento teve sucesso e a lista veio vazia.
+  Antes, o erro era engolido quando a obra já estava carregada — a
+  mesma frase para falha de rede, fonte morta e obra sem capítulos.
+
+### Re-checagem de fontes (ao vivo, 14/12 — nenhuma implementada)
+| Fonte | Veredicto | Obras no backup |
+|---|---|---|
+| Roxinha | FORA — WAF 403 + login | 57 |
+| Verdinha | FORA — login + VIP p/ capítulos | 39 |
+| Nexus Toons | FORA — Cloudflare + detalhe cifrado | 28 |
+| SlimeRead (id 8209406708962970454) | FORA — site em pré-lançamento, sem leitura | 103 |
+| MangaBR (id 7274686836824763801) | FORA — morta (parking) | 92 |
+| HentaiHere (id 7266624490370375187) | FORA — tecnicamente viável, mas +18 (decisão do usuário) | 124 |
+| Manga Livre / ToonLivre | MORTAS (só registo) | 67 |
+
+### Sem +18 — decisão do usuário
+- O "H" foi erro de transcrição de áudio: ele disse "mangá" e a
+  transcrição entendeu "H" ("quero +18 nn"). NENHUMA fonte +18 na
+  1.3.0: E-Hentai e os clusters `/en/comic/`, `/albums/`, `/gallery/`
+  ficam fora; os dois ficheiros que o worker de fontes H chegou a criar
+  (`HentaiHereApi.kt`, `HentaiHereDto.kt`) foram apagados e não há
+  nenhuma referência a +18 no código. As entradas H do backup continuam
+  fora do app — comportamento certo, não bug. Registado em MEMORY.md.
+
+### Komikku destrinchado (só leitura, `~/workspace/komikku-inspect/`)
+- Modelo comparado: o Leitor não tinha estado por capítulo
+  (`read`/`bookmark`/`lastPageRead` por capítulo), histórico por
+  capítulo nem `scanlator`/`sourceOrder` — o maior gap é a tabela de
+  estado por capítulo (NÃO implementada na 1.3.0; fica para depois).
+- O ponto aplicado na 1.3.0: o Komikku separa erro de lista vazia
+  (cache em BD + erro à parte) — o Leitor copiou a separação nos
+  detalhes (ver acima). O Komikku NÃO guarda total de capítulos por
+  obra — calcula por agregado; o Leitor guarda `totalChapters` no
+  favorito, que é suficiente para os cartões.
+- Leitor: retry por página e preload ficaram como ideias para depois
+  (não entraram na 1.3.0).
+
+### Importador — 499 obras
+- Re-teste com o backup real (`komikku_2026-09-27.tachibk`, 2.664
+  entradas): **499 importáveis** (MangaFlix 187, GoldenManga 134,
+  Manhastro 74, Vegitoons 64, MangaFire 25, Império 15), 2.165 fora.
+  Soma dos capítulos das importáveis: 76.335; nenhuma com 0 capítulos.
+  Baseline 1.2.0: 365.
+
+### Compile-check da 1.3.0 (kotlinc 2.4.21)
+- Camada de dados completa (model + dto + api + settings + backup +
+  repo + downloads + db, com stubs Room em
+  `~/workspace/.compile-check/`): **só os 2 erros conhecidos do
+  `android-stub.jar`** (`SettingsStore.kt:120-121`, APIs reais do
+  Android). Zero erros no código novo.
+- Todos os ficheiros Kotlin: 2.494 erros, todos em cascata de
+  AndroidX/Compose/Room/Coil fora do classpath (2.411 na 1.2.0; +83
+  dos ficheiros novos) — zero erros de sintaxe, zero erros reais no
+  código novo (verificado linha a linha nas regiões novas).
+- `.webp` da capa e do ícone NÃO mexidos (hashes `f71bff42...` e
+  `1cdb6d2c...` — imagens novas do usuário) e NÃO entram na lista de
+  upload (já estão certos no repo).
 
 ## Novidades da 1.2.0 (14/12/2026, manhã)
 
@@ -338,7 +487,7 @@ layout para o Leitor (arquivos em
 `hghit157/leitor-manga` — público. URL:
 https://github.com/hghit157/leitor-manga
 
-Versão no repo hoje: **1.1.0** (commit c42db34, run 49279623396).
+Versão no repo hoje: **1.2.0** (13 commits, run 49290050680).
 A 1.2.0 ainda NÃO foi enviada — código local pronto, ver secção no topo.
 
 ## Limites conhecidos (documentados no código e no README)
@@ -405,53 +554,51 @@ Lições de build registradas nas seções abaixo.
 - O cache do Gradle no workflow está desativado (`cache-disabled: true`)
   — dois builds falharam na resolução do plugin KSP com cache ligado.
 
-## Passo a passo para publicar a 1.2.0
+## Passo a passo para publicar a 1.3.0
 
 1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
    celular, logado, sem aprovações por arquivo — o mesmo caminho usado
-   na 1.0.0 e na 1.1.0. **Lista COMPLETA da 1.2.0 (35 ficheiros — a
-   lista antiga aqui em baixo estava incompleta, só tinha os da cópia
-   paralela):**
-   `data/dto/AnimesOnlineDto.kt`, `data/dto/VegitoonsDto.kt` (novo),
-   `data/dto/ImperioDto.kt` (novo), `data/dto/MangaFireDto.kt` (novo),
-   `data/api/AnimesOnlineApi.kt`, `data/api/ApiClient.kt`,
-   `data/api/Sources.kt`, `data/api/VegitoonsApi.kt` (novo),
-   `data/api/ImperioBritanniaApi.kt` (novo),
-   `data/api/MangaFireApi.kt` (novo), `data/api/VrfSigner.kt` (novo),
-   `data/Changelog.kt` (novo), `data/backup/BackupManager.kt`,
-   `data/backup/TachibkImporter.kt`,
-   `data/downloads/DownloadManager.kt` (novo),
-   `data/repo/LibraryRepository.kt`, `db/AppDatabase.kt`,
-   `db/DatabaseProvider.kt`, `db/Entities.kt`, `db/LibraryDao.kt`,
-   `model/Models.kt`, `ui/nav/NavGraph.kt`,
-   `ui/screens/AnimeScreen.kt`, `ui/screens/DetailsScreen.kt`,
-   `ui/screens/HomeScreen.kt`, `ui/screens/LibraryScreen.kt`,
-   `ui/screens/PlayerScreen.kt`, `ui/screens/ReaderScreen.kt`,
-   `ui/screens/SearchScreen.kt`, `ui/screens/SettingsScreen.kt`,
-   `app/build.gradle.kts` (versionCode 3, versionName "1.2.0"),
-   `res/drawable/alice_full.webp` (capa nova do usuário),
-   `res/drawable/ic_launcher_foreground.webp` (ícone novo do usuário),
-   `README.md`, `STATUS.md`. `build.gradle.kts` existe na raiz E em
-   `app/` — são ficheiros diferentes, subir cada um na sua pasta.
-   **NÃO subir** `STATUS-1.2.0-fontes.md` / `STATUS-1.2.0-player.md`
-   (relatórios locais de pesquisa, ficam fora do repo). Nada apagado,
-   keystore e workflow intactos.
+   na 1.0.0, na 1.1.0 e na 1.2.0. **Lista COMPLETA da 1.3.0 (23
+   ficheiros):**
+   `model/Models.kt`, `data/api/Sources.kt`,
+   `data/api/ManhastroApi.kt`, `data/api/ImperioBritanniaApi.kt`,
+   `data/api/GoldenMangaApi.kt` (novo), `data/api/WorkIdNormalizer.kt`
+   (novo), `data/repo/LibraryRepository.kt`,
+   `data/backup/TachibkImporter.kt`, `data/backup/BackupManager.kt`,
+   `data/Changelog.kt`, `data/downloads/DownloadManager.kt`,
+   `db/LibraryDao.kt`, `db/AppDatabase.kt`, `db/Entities.kt`,
+   `db/DatabaseProvider.kt`, `ui/screens/ReaderScreen.kt`,
+   `ui/screens/PlayerScreen.kt`, `ui/screens/SearchScreen.kt`,
+   `ui/screens/DetailsScreen.kt`, `ui/screens/LibraryScreen.kt`,
+   `app/build.gradle.kts` (versionCode 4, versionName "1.3.0"),
+   `README.md`, `STATUS.md`. Os `.kt` ficam em
+   `app/src/main/kotlin/com/multifontes/leitor/`; `build.gradle.kts`
+   existe na raiz E em `app/` — são ficheiros diferentes, subir cada um
+   na sua pasta.
+   **NÃO subir** `res/drawable/*.webp` (capa e ícone novos do usuário
+   já estão certos no repo) nem `STATUS-1.2.0-fontes.md` /
+   `STATUS-1.2.0-player.md` (relatórios locais de pesquisa, ficam fora
+   do repo). Nada apagado, keystore e workflow intactos.
 2. Esperar o Actions ("Build APK") e baixar o artefacto
    `leitor-debug-apk` (nightly.link:
    `https://nightly.link/hghit157/leitor-manga/workflows/build-apk.yml/main/leitor-debug-apk.zip`).
 3. Verificar a APK antes de instalar: package
-   `com.multifontes.leitor`, versionName 1.2.0, versionCode 3,
+   `com.multifontes.leitor`, versionName 1.3.0, versionCode 4,
    assinatura com SHA-256 `B7731E47...F7484F` (a da keystore fixa — usar
    androguard `APK.get_certificates_der_v2()`, nunca um parser v2
    manual), tamanho plausível (~20–25 MB). Guardar em
-   `~/workspace/leitor-1.2.0.apk`.
-4. Instalar por cima da 1.1.0 (mesma assinatura, atualiza direto) e
-   testar: abrir um episódio de anime e ver se aparece o botão
-   "Assistir no Arc Player" (com o Arc Player instalado); aba Anime —
-   tracker "Meus animes" com EP x/y e botões +/−, chips de tema e grade
-   de categorias; Detalhes do anime — "Assistido até o ep. N" +
-   "Continuar"; confirmar que a biblioteca (favoritos, progresso,
-   histórico) sobreviveu à atualização (migração v2).
+   `~/workspace/leitor-1.3.0.apk`.
+4. Instalar por cima da 1.2.0 (mesma assinatura, atualiza direto) e
+   testar: abrir um mangá da Biblioteca (ex.: MangaFlix ou Manhastro)
+   e ver se a lista de capítulos carrega (antes dava "Nenhum capítulo
+   encontrado"); os cartões da Biblioteca mostram "N caps."; os
+   detalhes mostram o total e os não lidos; abrir o Warble e ver a
+   mensagem "site fora do ar" com "Tentar de novo" (o site da
+   GoldenManga morreu — NÃO esperar capítulos dele); abrir um episódio
+   de anime e ver se o botão "Assistir no Arc Player" aparece (com o
+   Arc Player instalado); confirmar que a biblioteca (favoritos,
+   progresso, histórico) sobreviveu à atualização (migração v4 — o
+   total de capítulos vai sendo preenchido ao abrir cada obra).
 5. Avisar o usuário com a APK e os passos de teste (incluindo instalar
    o Arc Player — o ficheiro dele é um pacote dividido e pode precisar
    de instalador tipo APKMirror Installer/SAI, não de abrir o .apk+

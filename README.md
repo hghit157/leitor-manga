@@ -7,7 +7,8 @@ projeto MultiFontes.
 ## O que faz
 
 - **Mangá/manhwa** — MangaFlix, Manhastro, Vegitoons, Império da
-  Britânia e MangaFire, com busca (filtro por fonte ou "Todas"),
+  Britânia, MangaFire e GoldenManga (site morto — mostra erro claro em
+  vez de lista vazia), com busca (filtro por fonte ou "Todas"),
   detalhes, lista de capítulos e leitor vertical ou paginado (zoom por
   toque duplo, progresso salvo, direção LTR ou RTL estilo mangá, manter
   a tela ligada).
@@ -22,20 +23,21 @@ projeto MultiFontes.
   (progresso de episódios com botões +/−), chips de tema e grade de
   categorias.
 - **Biblioteca local** — favoritos, histórico e "Continuar lendo" (Room),
-  com contagem de obras ("261 obras"), ordenação (título, recentes, mais
-  lidos), filtro (todas, não lidas, em andamento, só baixados) e
-  grade/lista. Secção "Novidades" nos Ajustes com o que mudou em cada
-  versão.
+  com contagem de obras ("261 obras") e de capítulos por obra ("53
+  caps." no cartão, total e não lidos nos detalhes), ordenação (título,
+  recentes, mais lidos), filtro (todas, não lidas, em andamento, só
+  baixados) e grade/lista. Secção "Novidades" nos Ajustes com o que
+  mudou em cada versão.
 - **Configurações** — tema escuro/claro/sistema, cor de destaque (violeta,
   rosa, verde-água, âmbar), idioma (português/inglês), layout e direção
   de leitura, imagem de fundo personalizada.
 - **Backup** — exporta/importa a biblioteca em JSON e importa backup do
   Komikku/Tachiyomi (.tachibk): obras de MangaFlix, Manhastro, Vegitoons,
-  Império da Britânia e MangaFire entram como favoritos + progresso (365
-  obras no backup do usuário, 100 na lista lendo); as de outras fontes
-  são listadas.
+  Império da Britânia, MangaFire e GoldenManga entram como favoritos +
+  progresso (499 obras no backup do usuário, 100 na lista lendo); as de
+  outras fontes são listadas.
 - **Visual** — tema escuro estilo otaku (fundo `#0D0D17`, violeta + rosa),
-  ícone e cartão Sobre com a imagem da Alice.
+  ícone e cartão Sobre com a imagem escolhida pelo usuário.
 
 ## Fontes
 
@@ -50,6 +52,10 @@ nem rehospedado:
   site, e `X-Noencryptionbritta: 1`)
 - MangaFire — API `https://mangafire.to/api` (exige parâmetro `vrf`
   anti-bot em todas as chamadas; só capítulos em pt-br)
+- GoldenManga — site `https://goldenmangas.top` **morto** (domínio à
+  venda desde antes da 1.3.0): o cliente está implementado e deteta o
+  parking, mas devolve erro claro — as obras dela não têm capítulos
+  enquanto o site não voltar
 - Animes Online — WP REST `https://animesonline.io/wp-json/wp/v2`
 
 ## Build
@@ -76,20 +82,26 @@ antes do build.
   Anime, Player e WorkCard ainda têm textos fixos em português.
 - Player: o vídeo vem do embed do Animes Online (host anidrive.click,
   página `token/<token>` — não é o ficheiro de vídeo). O app abre a
-  página do player direto no WebView (com volta para a página do
-  episódio se falhar) e captura o stream (.m3u8/.mp4) em runtime para
-  abrir no Arc Player. O host não tem API pública para resolver o token
-  num link direto, por isso não há link sem o player carregar: se o
-  stream não for detetado, o botão do Arc Player nem aparece. O link
-  pode ser assinado e expirar — é capturado na hora, por episódio.
+  página do player direto no WebView; se o embed falhar (ex.: 404),
+  cai sozinho para a página do episódio, e se essa também falhar mostra
+  o erro com "Tentar de novo" e "Abrir no navegador". O app captura o
+  stream (.m3u8/.mp4) em runtime para abrir no Arc Player. O host não
+  tem API pública para resolver o token num link direto, por isso não há
+  link sem o player carregar: se o stream não for detetado, o botão do
+  Arc Player nem aparece. O link pode ser assinado e expirar — é
+  capturado na hora, por episódio.
 - Manhastro: capítulos de novel (`text: true`) não têm imagens.
 - Animes Online: dublados e legendados são entradas separadas no site.
 - Importação .tachibk: MangaFlix, Manhastro, Vegitoons, Império da
-  Britânia e MangaFire são reconhecidos; obras de outras fontes aparecem
-  na lista de não importadas. Fora da 1.2.0: Roxinha e Verdinha (leitura
-  exige login/VIP), Nexus Toons (detalhe cifrado, `/api/read` sem
-  confirmação) e GoldenManga BR (site morto, domínio à venda); Manga
-  Livre também está morta (site fechou).
+  Britânia, MangaFire e GoldenManga são reconhecidos; obras de outras
+  fontes aparecem na lista de não importadas. Fora (re-checado na 1.3.0):
+  Roxinha e Verdinha (leitura exige login/VIP), Nexus Toons (detalhe
+  cifrado, `/api/read` sem confirmação), SlimeRead (site em
+  pré-lançamento, sem leitura), MangaBR (morta, domínio à venda) e Manga
+  Livre (morta, site fechou). Conteúdo +18 fica fora de propósito, por
+  decisão do usuário — as fontes adultas (ex.: E-Hentai, HentaiHere)
+  não são implementadas nem importadas, mesmo quando tecnicamente
+  viáveis.
 - Vegitoons/Império: capítulos VIP ou com paywall dão erro claro ao
   abrir, não lista vazia. Império: se o servidor passar a ignorar o
   header anti-cifra, as respostas vêm cifradas e a fonte falha — a
