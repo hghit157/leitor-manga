@@ -128,6 +128,7 @@ class DownloadManager internal constructor(
                 SourceId.VEGITOONS -> Sources.vegitoons
                 SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia
                 SourceId.MANGAFIRE -> Sources.mangaFire
+                SourceId.GOLDENMANGA -> Sources.goldenManga
                 SourceId.ANIME -> return@withContext DownloadResult.Error("Anime não tem download de capítulo.")
             }
             val pageUrls = try {
