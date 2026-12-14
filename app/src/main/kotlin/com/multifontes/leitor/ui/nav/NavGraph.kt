@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavHostController
@@ -77,7 +78,13 @@ fun NavGraph(
     val currentRoute = navBackStackEntry?.destination?.route
     val showBottomBar = currentRoute in mainRoutes
 
+    // 1.3.2: containerColor transparente — o Scaffold por defeito pinta
+    // um fundo opaco (colorScheme.background) que tapava a imagem de
+    // fundo do AppBackground em todas as telas. O fundo do tema é
+    // desenhado no AppBackground como base; a barra inferior continua
+    // opaca (Surface).
     Scaffold(
+        containerColor = Color.Transparent,
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar(containerColor = Surface) {
