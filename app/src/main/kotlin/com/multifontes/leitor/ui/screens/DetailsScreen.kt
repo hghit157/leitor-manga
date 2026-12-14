@@ -1,7 +1,10 @@
 package com.multifontes.leitor.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -272,6 +275,24 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
     val work = state.work
     var synopsisExpanded by remember { mutableStateOf(false) }
 
+    // Abre a Biblioteca filtrada por um género (1.3.4): grava o género
+    // nas preferências da Biblioteca (para valer mesmo que o app seja
+    // recriado) e no WorkStore (para a LibraryScreen aplicar por cima
+    // do estado restaurado e abrir a secção de filtros), e navega
+    // para a Biblioteca como a barra inferior faz.
+    fun openLibraryWithGenre(genre: String) {
+        context.getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_GENRE, genre)
+            .putBoolean(KEY_FILTERS_EXPANDED, true)
+            .apply()
+        WorkStore.pendingLibraryGenre = genre
+        navController.navigate(Routes.LIBRARY) {
+            popUpTo(navController.graph.startDestinationId) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
     when {
         state.isLoading && work == null -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -358,17 +379,23 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
 
-                // Géneros em chips.
+                // Géneros em chips tocáveis (1.3.4, ideia marcada pelo
+                // usuário no vídeo do Komikku — seta vermelha): tocar
+                // num género abre a Biblioteca filtrada por ele.
                 if (work.genres.isNotEmpty()) {
                     item {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            work.genres.take(5).forEach { genre ->
-                                AssistChip(onClick = {}, label = { Text(genre) })
+                            work.genres.forEach { genre ->
+                                AssistChip(
+                                    onClick = { openLibraryWithGenre(genre) },
+                                    label = { Text(genre) }
+                                )
                             }
                         }
                     }
