@@ -21,10 +21,15 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +37,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -40,8 +47,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.db.CategoryEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
 import com.multifontes.leitor.db.ProgressEntity
@@ -60,12 +70,20 @@ import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
 import com.multifontes.leitor.ui.nav.WorkStore
+import kotlinx.coroutines.launch
 
 private const val LIBRARY_PREFS = "library_prefs"
 private const val KEY_SORT = "sort"
 private const val KEY_FILTER = "filter"
 private const val KEY_GRID = "grid"
 private const val KEY_KIND = "kind"
+private const val KEY_CATEGORY = "category"
+
+/** Filtro de categoria própria: todas as categorias. */
+private const val CATEGORY_ALL = -2L
+
+/** Filtro de categoria própria: obras sem categoria atribuída. */
+private const val CATEGORY_NONE = -1L
 
 /** Ordenação da biblioteca. */
 private enum class LibrarySort(val label: String) {
@@ -101,6 +119,8 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val history by repository.history().collectAsState(initial = emptyList())
     val progress by repository.progress().collectAsState(initial = emptyList())
     val downloadedWorkKeys by repository.downloadedWorkKeys().collectAsState(initial = emptyList())
+    val categories by repository.categories().collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
 
     // Preferências da biblioteca (ordenação, filtro e grade/lista), sem nova dependência.
     val context = LocalContext.current
@@ -126,6 +146,20 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                 .getOrDefault(LibraryKind.ALL)
         )
     }
+    // Categoria própria selecionada (1.3.2): por defeito todas. -1 = "Sem
+    // categoria"; >= 0 = id da categoria. Guardada nas preferências como
+    // as outras seleções da Biblioteca.
+    var categoryFilter by remember {
+        mutableLongStateOf(prefs.getLong(KEY_CATEGORY, CATEGORY_ALL))
+    }
+
+    // Diálogos de categorias (1.3.2): gerir (criar/renomear/apagar),
+    // renomear, confirmar apagar e atribuir categoria a uma obra.
+    var manageCategoriesOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<CategoryEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<CategoryEntity?>(null) }
+    var assignTarget by remember { mutableStateOf<FavoriteEntity?>(null) }
+    var newCategoryName by remember { mutableStateOf("") }
 
     fun savePrefs() {
         prefs.edit()
@@ -133,6 +167,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             .putString(KEY_FILTER, filter.name)
             .putBoolean(KEY_GRID, gridMode)
             .putString(KEY_KIND, kind.name)
+            .putLong(KEY_CATEGORY, categoryFilter)
             .apply()
     }
 
@@ -145,23 +180,38 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
 
     // Lista filtrada/ordenada da aba Favoritos, calculada uma vez e reaproveitada
     // pelo cabeçalho (contagem) e pela grade/lista. A separação Mangás/Animes
-    // (kind) aplica-se primeiro e combina com o filtro, a ordenação e a vista.
+    // (kind) aplica-se primeiro e combina com o filtro, a ordenação, a
+    // categoria própria e a vista.
     val kindFavorites = favorites.filterKind(kind)
     val visibleFavorites = kindFavorites
+        .filterCategory(categoryFilter)
         .filterFavorites(filter, progress, downloadedWorkKeys.toSet())
         .sortFavorites(sort, history, progress)
     // O Histórico respeita a mesma separação Mangás/Animes (1.3.1).
     val visibleHistory = history.filterHistoryKind(kind)
-    // Contagem do cabeçalho: reflete a seleção ativa (kind + filtro).
-    // Sem filtro mostra o total da seleção; com filtro mostra quantas o
-    // filtro atual apanhou de quantas há na seleção.
+    // Contagens por tipo e por categoria, para os chips (1.3.2).
+    val mangaCount = favorites.count { !it.isAnime() }
+    val animeCount = favorites.count { it.isAnime() }
+    val categoryCounts = kindFavorites.groupBy { it.categoryId }.mapValues { it.value.size }
+    val uncategorizedCount = kindFavorites.count { it.categoryId == null }
+    // Último progresso de cada obra, para o selo do cartão (1.3.2).
+    val lastProgressByWork = progress.groupBy { it.workKey }
+        .mapValues { (_, entries) -> entries.maxByOrNull { it.updatedAt } }
+
+    // Contagem do cabeçalho (1.3.2): o total da biblioteca aparece SEMPRE,
+    // nas duas abas, mesmo sem filtro nenhum — era o que faltava na 1.3.1,
+    // onde o número só mudava com a seleção e passava despercebido. Com
+    // algum filtro ativo, mostra também quantas obras estão a mostrar.
+    val anyFilterActive = kind != LibraryKind.ALL ||
+        filter != LibraryFilter.ALL || categoryFilter != CATEGORY_ALL
     val countText = when (selectedTab) {
-        0 -> if (filter == LibraryFilter.ALL) {
-            countLabel(kindFavorites.size)
+        0 -> if (anyFilterActive) {
+            "${countLabel(favorites.size)} · ${visibleFavorites.size} a mostrar"
         } else {
-            "${visibleFavorites.size} de ${countLabel(kindFavorites.size)}"
+            countLabel(favorites.size)
         }
-        else -> countLabel(visibleHistory.size, "item no histórico", "itens no histórico")
+        else -> "${countLabel(favorites.size)} · " +
+            countLabel(visibleHistory.size, "item no histórico", "itens no histórico")
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -178,7 +228,8 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
         )
         // Seletor Mangás | Animes (1.3.1): fica acima das tabs Favoritos/
         // Histórico e vale para as duas — é uma linha de chips, como os
-        // filtros que já existem, sem mexer no layout atual.
+        // filtros que já existem, sem mexer no layout atual. Cada chip
+        // mostra a contagem (1.3.2), para o total estar sempre à vista.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -187,10 +238,15 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             LibraryKind.values().forEach { option ->
+                val count = when (option) {
+                    LibraryKind.ALL -> favorites.size
+                    LibraryKind.MANGA -> mangaCount
+                    LibraryKind.ANIME -> animeCount
+                }
                 FilterChip(
                     selected = kind == option,
                     onClick = { kind = option; savePrefs() },
-                    label = { Text(option.label) }
+                    label = { Text("${option.label} ($count)") }
                 )
             }
         }
@@ -220,6 +276,43 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 } else {
                     val visible = visibleFavorites
+                    // Chips das categorias próprias (1.3.2): "Todas" + cada
+                    // categoria com a contagem + "Sem categoria". A categoria
+                    // é um filtro adicional — não substitui Mangás/Animes.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = categoryFilter == CATEGORY_ALL,
+                            onClick = { categoryFilter = CATEGORY_ALL; savePrefs() },
+                            label = { Text("Todas (${kindFavorites.size})") }
+                        )
+                        categories.forEach { category ->
+                            FilterChip(
+                                selected = categoryFilter == category.id,
+                                onClick = { categoryFilter = category.id; savePrefs() },
+                                label = { Text("${category.name} (${categoryCounts[category.id] ?: 0})") }
+                            )
+                        }
+                        FilterChip(
+                            selected = categoryFilter == CATEGORY_NONE,
+                            onClick = { categoryFilter = CATEGORY_NONE; savePrefs() },
+                            label = { Text("Sem categoria ($uncategorizedCount)") }
+                        )
+                        TextButton(onClick = {
+                            newCategoryName = ""
+                            manageCategoriesOpen = true
+                        }) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Gerir")
+                        }
+                    }
                     LibraryControls(
                         sort = sort,
                         onSortChange = { sort = it; savePrefs() },
@@ -246,7 +339,12 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
-                                FavoriteCard(fav) { openWork(fav.toWork()) }
+                                FavoriteCard(
+                                    fav = fav,
+                                    badgeText = badgeTextFor(fav, lastProgressByWork[fav.workKey]),
+                                    onClick = { openWork(fav.toWork()) },
+                                    onLongClick = { assignTarget = fav }
+                                )
                             }
                         }
                     } else {
@@ -256,7 +354,12 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
-                                FavoriteCard(fav) { openWork(fav.toWork()) }
+                                FavoriteCard(
+                                    fav = fav,
+                                    badgeText = badgeTextFor(fav, lastProgressByWork[fav.workKey]),
+                                    onClick = { openWork(fav.toWork()) },
+                                    onLongClick = { assignTarget = fav }
+                                )
                             }
                         }
                     }
@@ -291,6 +394,196 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                 }
             }
         }
+    }
+
+    // ---------- Diálogos das categorias (1.3.2) ----------
+
+    if (manageCategoriesOpen) {
+        var name by remember { mutableStateOf(newCategoryName) }
+        AlertDialog(
+            onDismissRequest = { manageCategoriesOpen = false },
+            title = { Text("Categorias") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    if (categories.isEmpty()) {
+                        Text(
+                            text = "Ainda não tens categorias. Cria uma abaixo e depois segura o dedo numa obra para a pôr nela.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    categories.forEach { category ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${category.name} (${categoryCounts[category.id] ?: 0})",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(onClick = { renameTarget = category }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Renomear ${category.name}")
+                            }
+                            IconButton(onClick = { deleteTarget = category }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Apagar ${category.name}")
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Nova categoria") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    )
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                if (repository.createCategory(name) != -1L) {
+                                    newCategoryName = ""
+                                    name = ""
+                                }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Criar")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { manageCategoriesOpen = false }) { Text("Fechar") }
+            }
+        )
+    }
+
+    renameTarget?.let { category ->
+        var name by remember(category.id) { mutableStateOf(category.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Renomear categoria") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nome") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { repository.renameCategory(category.id, name) }
+                    renameTarget = null
+                }) { Text("Renomear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    deleteTarget?.let { category ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Apagar categoria?") },
+            text = {
+                Text("A categoria \"${category.name}\" é apagada, mas as obras dela ficam na biblioteca, em \"Sem categoria\".")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { repository.deleteCategory(category.id) }
+                    if (categoryFilter == category.id) {
+                        categoryFilter = CATEGORY_ALL
+                        savePrefs()
+                    }
+                    deleteTarget = null
+                }) { Text("Apagar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    assignTarget?.let { fav ->
+        AlertDialog(
+            onDismissRequest = { assignTarget = null },
+            title = { Text("Categoria") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = fav.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    CategoryOption(
+                        label = "Sem categoria",
+                        selected = fav.categoryId == null,
+                        onClick = {
+                            scope.launch { repository.setWorkCategory(fav.workKey, null) }
+                            assignTarget = null
+                        }
+                    )
+                    categories.forEach { category ->
+                        CategoryOption(
+                            label = category.name,
+                            selected = fav.categoryId == category.id,
+                            onClick = {
+                                scope.launch { repository.setWorkCategory(fav.workKey, category.id) }
+                                assignTarget = null
+                            }
+                        )
+                    }
+                    TextButton(onClick = {
+                        assignTarget = null
+                        newCategoryName = ""
+                        manageCategoriesOpen = true
+                    }) {
+                        Text("Gerir categorias…")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { assignTarget = null }) { Text("Fechar") }
+            }
+        )
+    }
+}
+
+/** Linha de opção do diálogo "Categoria": rádio + nome, a ocupar a largura toda. */
+@Composable
+private fun CategoryOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -383,6 +676,14 @@ private fun List<HistoryEntity>.filterHistoryKind(kind: LibraryKind): List<Histo
         LibraryKind.ANIME -> filter { it.isAnime() }
     }
 
+/** Filtro de categoria própria (1.3.2): combina com Mangás/Animes e com o filtro. */
+private fun List<FavoriteEntity>.filterCategory(categoryFilter: Long): List<FavoriteEntity> =
+    when (categoryFilter) {
+        CATEGORY_ALL -> this
+        CATEGORY_NONE -> filter { it.categoryId == null }
+        else -> filter { it.categoryId == categoryFilter }
+    }
+
 /** "Não lidas" = sem nenhum progresso salvo; "Em andamento" = já começou a ler; "Só baixados" = com capítulos guardados para ler offline. */
 private fun List<FavoriteEntity>.filterFavorites(
     filter: LibraryFilter,
@@ -422,6 +723,26 @@ private fun List<FavoriteEntity>.sortFavorites(
     }
 }
 
+/** "52.0" → "52"; "52.5" fica "52.5". */
+private fun formatChapterNumber(number: Float): String =
+    if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
+
+/**
+ * Selo do cartão da Biblioteca (1.3.2): se a obra já foi lida, o capítulo/
+ * episódio em que o usuário parou ("Cap. 52" / "Ep. 12"); se ainda não leu
+ * nada, o total de capítulos conhecido ("352 caps"); sem nenhum dos dois, null.
+ */
+private fun badgeTextFor(fav: FavoriteEntity, lastProgress: ProgressEntity?): String? =
+    when {
+        lastProgress != null -> if (fav.isAnime()) {
+            "Ep. ${formatChapterNumber(lastProgress.chapterNumber)}"
+        } else {
+            "Cap. ${formatChapterNumber(lastProgress.chapterNumber)}"
+        }
+        fav.totalChapters > 0 -> "${fav.totalChapters} caps"
+        else -> null
+    }
+
 /** Reconstrói um Work a partir do favorito salvo; os detalhes são recarregados na tela de detalhes. */
 private fun FavoriteEntity.toWork(): Work = Work(
     id = workKey.substringAfter(":"),
@@ -436,11 +757,25 @@ private fun FavoriteEntity.toWork(): Work = Work(
     totalChapters = totalChapters
 )
 
-/** Cartão de favorito com o total de capítulos por baixo (1.3.0); sem total conhecido, nada a mostrar. */
+/**
+ * Cartão de favorito com o total de capítulos por baixo (1.3.0) e o selo de
+ * progresso/total por cima da capa (1.3.2); toque longo abre o diálogo para
+ * atribuir a categoria da obra.
+ */
 @Composable
-private fun FavoriteCard(fav: FavoriteEntity, onClick: () -> Unit) {
+private fun FavoriteCard(
+    fav: FavoriteEntity,
+    badgeText: String?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        WorkCard(work = fav.toWork(), onClick = onClick)
+        WorkCard(
+            work = fav.toWork(),
+            onClick = onClick,
+            badgeText = badgeText,
+            onLongClick = onLongClick
+        )
         if (fav.totalChapters > 0) {
             Text(
                 text = if (fav.totalChapters == 1) "1 cap." else "${fav.totalChapters} caps.",
