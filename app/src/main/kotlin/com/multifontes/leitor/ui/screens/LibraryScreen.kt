@@ -151,7 +151,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
         .filterFavorites(filter, progress, downloadedWorkKeys.toSet())
         .sortFavorites(sort, history, progress)
     // O Histórico respeita a mesma separação Mangás/Animes (1.3.1).
-    val visibleHistory = history.filterKind(kind)
+    val visibleHistory = history.filterHistoryKind(kind)
     // Contagem do cabeçalho: reflete a seleção ativa (kind + filtro).
     // Sem filtro mostra o total da seleção; com filtro mostra quantas o
     // filtro atual apanhou de quantas há na seleção.
@@ -376,7 +376,7 @@ private fun List<FavoriteEntity>.filterKind(kind: LibraryKind): List<FavoriteEnt
         LibraryKind.ANIME -> filter { it.isAnime() }
     }
 
-private fun List<HistoryEntity>.filterKind(kind: LibraryKind): List<HistoryEntity> =
+private fun List<HistoryEntity>.filterHistoryKind(kind: LibraryKind): List<HistoryEntity> =
     when (kind) {
         LibraryKind.ALL -> this
         LibraryKind.MANGA -> filter { !it.isAnime() }
