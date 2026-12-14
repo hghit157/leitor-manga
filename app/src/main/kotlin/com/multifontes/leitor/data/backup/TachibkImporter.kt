@@ -1,0 +1,308 @@
+// Parser do backup .tachibk do Komikku/Tachiyomi (gzip + protobuf, sem esquema fixo).
+//
+// Números de campo tirados de ~/workspace/tmp-drive/tachibk/build_limpo.py
+// (script que já parseou o backup real do usuário) e confirmados no backup
+// komikku_2026-09-27.tachibk:
+//   Topo:          1 = obra (repetido), 2 = categoria (sub: 1 = nome, 3 = id)
+//   Obra:          1 = id da fonte (varint), 2 = url, 3 = título,
+//                  6 = descrição, 9 = capa (thumbnail), 16 = capítulo (repetido),
+//                  17 = id da categoria (varint, repetido), 104 = registro de histórico
+//   Capítulo:      1 = url, 2 = nome, 4 = lido (varint, só presente quando true),
+//                  9 = número do capítulo (fixed32 float)
+// O campo 4 (lido) foi confirmado empiricamente no backup real: 113.051
+// ocorrências com valor != 0 em 295.989 capítulos.
+// Nenhum outro número de campo foi inventado: campos desconhecidos são ignorados.
+//
+// Arquivo Kotlin puro (só java.util.zip): compila sem o SDK Android.
+package com.multifontes.leitor.data.backup
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPInputStream
+
+/** Ids de fonte do backup (campo 1 da obra) que o app sabe importar. */
+const val MANGAFLIX_SOURCE_ID: Long = 6813136769153267900L
+const val MANHASTRO_SOURCE_ID: Long = 5123733616022476906L
+
+/**
+ * Nome conhecido de algumas fontes que o app NÃO importa, só para exibir
+ * na lista de "não importadas". Nomes inferidos pelo domínio no relatório
+ * ~/workspace/manga-fontes-2026-12-13/relatorio.md — o backup não guarda
+ * o nome da fonte, só o id numérico.
+ */
+private val KNOWN_SOURCE_NAMES: Map<Long, String> = mapOf(
+    2834885536325274328L to "Manga Livre / ToonLivre"
+)
+
+/** Um capítulo dentro de uma obra do backup. */
+data class TachibkChapterInfo(
+    val url: String,
+    val name: String,
+    val number: Float,
+    val read: Boolean
+)
+
+/** Uma obra de fonte conhecida (MangaFlix ou Manhastro) encontrada no backup. */
+data class TachibkWork(
+    val title: String,
+    val sourceId: Long,
+    val url: String,
+    val coverUrl: String?,
+    val totalChapters: Int,
+    val readChapters: Int,
+    /** Último capítulo lido (maior número entre os lidos), ou null se nenhum. */
+    val lastReadChapter: TachibkChapterInfo?,
+    /** Nomes das categorias do backup (ex.: "lendo", "finalizados"). */
+    val categories: List<String>,
+    /** Nº de registros de histórico (campo 104). */
+    val historyRecords: Int
+)
+
+/** Obra de fonte que o app não importa (título + nome da fonte, se conhecido). */
+data class SkippedWork(
+    val title: String,
+    val sourceId: Long,
+    val sourceName: String?
+)
+
+/** Resultado do parse de um .tachibk. */
+data class TachibkParseResult(
+    val totalEntries: Int,
+    /** Obras de MangaFlix/Manhastro, prontas para virar favoritos + progresso. */
+    val works: List<TachibkWork>,
+    /** Obras de outras fontes, que não entram na biblioteca. */
+    val skipped: List<SkippedWork>,
+    /** Categorias do backup (id -> nome). */
+    val categories: Map<Long, String>,
+    /** Mensagem de erro quando o parse falha (works/skipped ficam vazios). */
+    val error: String?
+)
+
+object TachibkImporter {
+
+    /** Limite de segurança para o conteúdo descomprimido (512 MiB). */
+    private const val MAX_DECOMPRESSED_BYTES = 512L * 1024L * 1024L
+
+    /**
+     * Parseia os bytes de um .tachibk (gzip + protobuf) e separa as obras
+     * de fontes conhecidas das de outras fontes. Nunca lança exceção:
+     * em caso de erro devolve [TachibkParseResult] com [TachibkParseResult.error].
+     */
+    fun parse(bytes: ByteArray): TachibkParseResult {
+        val raw = try {
+            decompress(bytes)
+        } catch (e: Exception) {
+            return TachibkParseResult(0, emptyList(), emptyList(), emptyMap(), "Falha ao descomprimir o backup: ${e.message}")
+        }
+        return try {
+            parseProtobuf(raw)
+        } catch (e: Exception) {
+            TachibkParseResult(0, emptyList(), emptyList(), emptyMap(), "Falha ao ler o backup: ${e.message}")
+        }
+    }
+
+    /** Descomprime gzip; se não for gzip, tenta usar os bytes como protobuf puro. */
+    private fun decompress(bytes: ByteArray): ByteArray {
+        if (bytes.size < 2 || bytes[0] != 0x1f.toByte() || bytes[1] != 0x8b.toByte()) {
+            return bytes
+        }
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { gzip ->
+            while (true) {
+                val n = gzip.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > MAX_DECOMPRESSED_BYTES) {
+                    throw IllegalStateException("backup descomprimido maior que 512 MiB")
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun parseProtobuf(raw: ByteArray): TachibkParseResult {
+        val categories = mutableMapOf<Long, String>()
+        val works = mutableListOf<TachibkWork>()
+        val skipped = mutableListOf<SkippedWork>()
+        var totalEntries = 0
+
+        for (field in parseFields(raw, 0, raw.size)) {
+            when (field.number) {
+                // Categoria: sub-mensagem com 1 = nome (string), 3 = id (varint).
+                2 -> {
+                    val payload = field.bytes ?: continue
+                    var id: Long? = null
+                    var name: String? = null
+                    for (sub in parseFields(payload, 0, payload.size)) {
+                        when (sub.number) {
+                            1 -> name = sub.bytes?.toString(Charsets.UTF_8)
+                            3 -> id = sub.varint
+                        }
+                    }
+                    if (id != null && name != null) categories[id] = name
+                }
+                // Obra.
+                1 -> {
+                    val payload = field.bytes ?: continue
+                    totalEntries++
+                    parseWork(payload, categories).let { (work, skip) ->
+                        if (work != null) works.add(work) else if (skip != null) skipped.add(skip)
+                    }
+                }
+                // Qualquer outro campo de topo é ignorado.
+            }
+        }
+        return TachibkParseResult(totalEntries, works, skipped, categories, null)
+    }
+
+    /**
+     * Parseia uma obra. Devolve o [TachibkWork] quando a fonte é conhecida,
+     * ou o [SkippedWork] quando é outra fonte. Devolve (null, null) quando
+     * a entrada não tem título (não dá para importar nem exibir).
+     */
+    private fun parseWork(payload: ByteArray, categories: Map<Long, String>): Pair<TachibkWork?, SkippedWork?> {
+        var sourceId: Long? = null
+        var url = ""
+        var title = ""
+        var coverUrl: String? = null
+        var totalChapters = 0
+        var readChapters = 0
+        var lastRead: TachibkChapterInfo? = null
+        val categoryIds = mutableListOf<Long>()
+        var historyRecords = 0
+
+        for (field in parseFields(payload, 0, payload.size)) {
+            when (field.number) {
+                1 -> if (field.wireType == 0) sourceId = field.varint
+                2 -> url = field.bytes?.toString(Charsets.UTF_8) ?: url
+                3 -> title = field.bytes?.toString(Charsets.UTF_8) ?: title
+                9 -> coverUrl = field.bytes?.toString(Charsets.UTF_8)
+                16 -> {
+                    val chapterPayload = field.bytes ?: continue
+                    totalChapters++
+                    parseChapter(chapterPayload)?.let { chapter ->
+                        if (chapter.read) {
+                            readChapters++
+                            if (lastRead == null || chapter.number > lastRead.number) {
+                                lastRead = chapter
+                            }
+                        }
+                    }
+                }
+                17 -> if (field.wireType == 0) categoryIds.add(field.varint)
+                104 -> historyRecords++
+            }
+        }
+
+        if (title.isBlank()) return null to null
+        val src = sourceId ?: 0L
+        return if (src == MANGAFLIX_SOURCE_ID || src == MANHASTRO_SOURCE_ID) {
+            TachibkWork(
+                title = title,
+                sourceId = src,
+                url = url,
+                coverUrl = coverUrl,
+                totalChapters = totalChapters,
+                readChapters = readChapters,
+                lastReadChapter = lastRead,
+                categories = categoryIds.mapNotNull { categories[it] },
+                historyRecords = historyRecords
+            ) to null
+        } else {
+            null to SkippedWork(title, src, KNOWN_SOURCE_NAMES[src])
+        }
+    }
+
+    /** Parseia um capítulo (campo 16): 1 = url, 2 = nome, 4 = lido, 9 = número. */
+    private fun parseChapter(payload: ByteArray): TachibkChapterInfo? {
+        var url = ""
+        var name = ""
+        var number = 0f
+        var read = false
+        for (field in parseFields(payload, 0, payload.size)) {
+            when (field.number) {
+                1 -> url = field.bytes?.toString(Charsets.UTF_8) ?: url
+                2 -> name = field.bytes?.toString(Charsets.UTF_8) ?: name
+                4 -> if (field.wireType == 0) read = field.varint != 0L
+                9 -> if (field.wireType == 5) number = Float.fromBits(field.fixed32)
+            }
+        }
+        if (name.isBlank() && url.isBlank()) return null
+        return TachibkChapterInfo(url, name, number, read)
+    }
+
+    // ---------- Parser mínimo do formato wire do protobuf ----------
+
+    private const val WT_VARINT = 0
+    private const val WT_FIXED64 = 1
+    private const val WT_LENGTH_DELIMITED = 2
+    private const val WT_FIXED32 = 5
+
+    private data class ProtoField(
+        val number: Int,
+        val wireType: Int,
+        val varint: Long = 0L,
+        val fixed32: Int = 0,
+        val fixed64: Long = 0L,
+        val bytes: ByteArray? = null
+    )
+
+    private fun parseFields(data: ByteArray, start: Int, end: Int): List<ProtoField> {
+        val out = mutableListOf<ProtoField>()
+        var i = start
+        while (i < end) {
+            val (tag, afterTag) = readVarint(data, i, end)
+            i = afterTag
+            val number = (tag ushr 3).toInt()
+            val wireType = (tag and 7).toInt()
+            when (wireType) {
+                WT_VARINT -> {
+                    val (value, next) = readVarint(data, i, end)
+                    i = next
+                    out.add(ProtoField(number, wireType, varint = value))
+                }
+                WT_FIXED64 -> {
+                    require(i + 8 <= end) { "fixed64 fora dos limites" }
+                    var value = 0L
+                    for (b in 0 until 8) value = value or ((data[i + b].toLong() and 0xff) shl (8 * b))
+                    i += 8
+                    out.add(ProtoField(number, wireType, fixed64 = value))
+                }
+                WT_LENGTH_DELIMITED -> {
+                    val (length, afterLen) = readVarint(data, i, end)
+                    i = afterLen
+                    require(length >= 0 && i + length <= end) { "length-delimited fora dos limites" }
+                    val len = length.toInt()
+                    out.add(ProtoField(number, wireType, bytes = data.copyOfRange(i, i + len)))
+                    i += len
+                }
+                WT_FIXED32 -> {
+                    require(i + 4 <= end) { "fixed32 fora dos limites" }
+                    var value = 0
+                    for (b in 0 until 4) value = value or ((data[i + b].toInt() and 0xff) shl (8 * b))
+                    i += 4
+                    out.add(ProtoField(number, wireType, fixed32 = value))
+                }
+                else -> throw IllegalArgumentException("wire type inválido: $wireType")
+            }
+        }
+        return out
+    }
+
+    private fun readVarint(data: ByteArray, start: Int, end: Int): Pair<Long, Int> {
+        var result = 0L
+        var shift = 0
+        var i = start
+        while (true) {
+            require(i < end) { "varint truncado" }
+            require(shift < 64) { "varint longo demais" }
+            val b = data[i].toInt() and 0xff
+            i++
+            result = result or ((b and 0x7f).toLong() shl shift)
+            if (b and 0x80 == 0) break
+            shift += 7
+        }
+        return result to i
+    }
+}
