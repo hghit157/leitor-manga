@@ -26,6 +26,8 @@ const val MANHASTRO_SOURCE_ID: Long = 5123733616022476906L
 const val VEGITOONS_SOURCE_ID: Long = 7104462396017692362L
 const val IMPERIO_BRITANNIA_SOURCE_ID: Long = 7355004027880350247L
 const val MANGAFIRE_SOURCE_ID: Long = 7842137233968841729L
+/** GoldenManga (1.3.0): id confirmado no código da extensão oficial antiga. O site está morto — o cliente devolve erro claro; a importação traz as obras, mas os capítulos só voltam se o site voltar. */
+const val GOLDENMANGA_SOURCE_ID: Long = 6858719406079923084L
 
 /** Ids de fonte do backup que o app importa (ver as constantes acima). */
 private val IMPORTABLE_SOURCE_IDS: Set<Long> = setOf(
@@ -34,6 +36,7 @@ private val IMPORTABLE_SOURCE_IDS: Set<Long> = setOf(
     VEGITOONS_SOURCE_ID,
     IMPERIO_BRITANNIA_SOURCE_ID,
     MANGAFIRE_SOURCE_ID,
+    GOLDENMANGA_SOURCE_ID,
 )
 
 /**
@@ -54,7 +57,7 @@ data class TachibkChapterInfo(
     val read: Boolean
 )
 
-/** Uma obra de fonte conhecida (MangaFlix, Manhastro, Vegitoons, Império da Britânia ou MangaFire) encontrada no backup. */
+/** Uma obra de fonte conhecida (MangaFlix, Manhastro, Vegitoons, Império da Britânia, MangaFire ou GoldenManga) encontrada no backup. */
 data class TachibkWork(
     val title: String,
     val sourceId: Long,

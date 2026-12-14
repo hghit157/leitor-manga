@@ -12,6 +12,7 @@ package com.multifontes.leitor.data.backup
 
 import android.content.Context
 import android.net.Uri
+import com.multifontes.leitor.data.api.WorkIdNormalizer
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.model.Chapter
 import com.multifontes.leitor.model.SourceId
@@ -223,7 +224,7 @@ class BackupManager(private val repository: LibraryRepository) {
 
     /**
      * Importa um .tachibk: obras de MangaFlix, Manhastro, Vegitoons,
-     * Império da Britânia e MangaFire entram como favoritos + progresso
+     * Império da Britânia, MangaFire e GoldenManga entram como favoritos + progresso
      * (último capítulo lido); obras de outras fontes vão para
      * [TachibkImportSummary.skipped]. Merge: obras que já são favoritas
      * não são duplicadas.
@@ -241,18 +242,27 @@ class BackupManager(private val repository: LibraryRepository) {
                 VEGITOONS_SOURCE_ID -> SourceId.VEGITOONS
                 IMPERIO_BRITANNIA_SOURCE_ID -> SourceId.IMPERIO_BRITANNIA
                 MANGAFIRE_SOURCE_ID -> SourceId.MANGAFIRE
+                GOLDENMANGA_SOURCE_ID -> SourceId.GOLDENMANGA
                 else -> continue
             }
+            // O backup guarda o caminho do site no url (ex.:
+            // "/br/manga/<hex>") e cada details() espera o id da API —
+            // extrai-se o id aqui; o caminho fica guardado em detailUrl.
+            // Ver WorkIdNormalizer.
             val appWork = Work(
-                id = work.url.ifBlank { work.title },
+                id = WorkIdNormalizer.normalizeId(source, work.url)
+                    .ifBlank { work.url.ifBlank { work.title } },
                 source = source,
                 title = work.title,
-                coverUrl = work.coverUrl,
+                coverUrl = WorkIdNormalizer.normalizeCoverUrl(source, work.coverUrl),
                 description = "",
                 genres = emptyList(),
                 status = "",
                 detailUrl = work.url,
-                extraInfo = ""
+                extraInfo = "",
+                // Total de capítulos do backup (1.3.0): alimenta o contador
+                // dos cartões da Biblioteca.
+                totalChapters = work.totalChapters
             )
             val workKey = "${source.name}:${appWork.id}"
             if (!repository.isFavorite(workKey).first()) {
