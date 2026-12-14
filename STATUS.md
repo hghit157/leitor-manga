@@ -2,28 +2,13 @@
 
 ## Novidades da 1.3.4 (14/12/2026, tarde)
 
-> Estado em 14/12/2026 (~14:52): **1.3.4 PUBLICADA, BUILD FALHOU — SEM APK**
-> Os 12 ficheiros subiram ao `hghit157/leitor-manga` às ~14:38
-> (102 commits, versionCode 8). O build do Actions sobre o estado
-> completo falhou: run 49362498102, commit 24faa2f, passo "Build debug
-> APK" (3m05s), "Upload APK" skipped. Anotação pública genérica
-> ("Process completed with exit code 1."); o erro exato está no log
-> completo, que exige login no GitHub — o navegador desta sessão não
-> conseguiu entrar com o login salvo. Auditoria local aos ficheiros
-> 1.3.4 não achou erro óbvio (Theme/SettingsStore/LibraryScreen/
-> DetailsScreen/WorkStore: referências conferidas). Próximo passo:
-> ler o log com login (navegador do celular, já logado como hghit157)
-> e corrigir o que ele apontar. Pedido pelo
-> usuário depois de testar a 1.3.3, com um vídeo do Komikku Stable
-> 1.14.2 como referência de layout e configurações. Queixa principal:
-> as secções da Biblioteca ocupavam a tela quase toda antes da grade
-> de mangás começar. Ideia marcada por ele no fim do vídeo (seta
-> vermelha): os chips de género nos detalhes de um mangá.
+> Estado em 14/12/2026 (~15:14): **1.3.4 BUILD PASSOU — APK ENTREGUE**
+> Run 101 (id 49367236027, commit 4c439c7, "STATUS build fix"): `completed` / `success` (~3m18s). APK baixada e verificada com androguard: package `com.multifontes.leitor`, versionName `1.3.4`, versionCode 8, assinatura SHA-256 `B7731E4722A547BB5B8327159E7C2307BBA084C2AA548D49C1CEB1EAF9F7484F` (igual à keystore fixa), 23.885.395 bytes (~22,8 MB). Guardada em `~/workspace/leitor-1.3.4.apk` e entregue ao usuário às ~15:14. Nota: o download via nightly.link falhou (erro 500 persistente); o artefato foi baixado pelo navegador logado como hghit157 na página da run. Os 12 ficheiros subiram ao `hghit157/leitor-manga` às ~14:38 (102 commits, versionCode 8). O primeiro build sobre o estado completo falhou: run 49362498102, commit 24faa2f, passo "Build debug APK" (3m05s), "Upload APK" skipped. Anotação pública genérica ("Process completed with exit code 1)"); o erro exato está no log completo, que exige login no GitHub — o navegador desta sessão não conseguiu entrar com o login salvo. Auditoria local aos ficheiros 1.3.4 não achou erro óbvio (Theme/SettingsStore/LibraryScreen/ DetailsScreen/WorkStore: referências conferidas). Próximo passo: ler o log com login (navegador do celular, já logado como hghit157) e corrigir o que ele apontar. Pedido pelo usuário depois de testar a 1.3.3, com um vídeo do Komikku Stable 1.14.2 como referência de layout e configurações. Queixa principal: as secções da Biblioteca ocupavam a tela quase toda antes da grade de mangás começar. Ideia marcada por ele no fim do vídeo (seta vermelha): os chips de género nos detalhes de um mangá.
 >
 > **Correção do build (14/12/2026, ~15:00 — SEM APK AINDA):** o log
 > do Actions (run 49362498102, lido ao vivo pelo navegador) mostra
 > exatamente 4 erros, todos em `LibraryScreen.kt`:
-> `27:41 Unresolved reference 'stickyHeader'` (o import
+`27:41 Unresolved reference 'stickyHeader'` (o import
 > `androidx.compose.foundation.lazy.stickyHeader` não resolve no
 > build do Actions) e `178:13`/`179:13`/`180:13` (`selectedGenre`,
 > `filtersExpanded`, `savePrefs` usados no `LaunchedEffect
