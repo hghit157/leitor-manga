@@ -28,14 +28,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,6 +85,7 @@ import coil.compose.AsyncImage
 import com.multifontes.leitor.data.api.Sources
 import com.multifontes.leitor.data.api.WorkIdNormalizer
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.data.settings.SettingsStore
 import com.multifontes.leitor.db.CategoryEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
@@ -164,7 +171,17 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
         }
     }
     val genreViewModel: LibraryGenreViewModel = viewModel(factory = genreFactory)
-    LaunchedEffect(favorites) { genreViewModel.backfillGenres(favorites) }
+    // Preenchimento de géneros só quando a preferência o permite (1.3.5):
+    // reativo — se o utilizador desligar "Atualizar metadados
+    // automaticamente" nos Ajustes, o preenchimento pára na próxima
+    // abertura da tela.
+    val appContext = LocalContext.current
+    val settingsStore = remember(appContext) { SettingsStore(appContext) }
+    val librarySettings by settingsStore.settings.collectAsState()
+    val autoUpdateMetadata = librarySettings.autoUpdateMetadata
+    LaunchedEffect(favorites, autoUpdateMetadata) {
+        genreViewModel.backfillGenres(favorites, autoUpdateMetadata)
+    }
 
     // Género pedido a partir dos detalhes (1.3.4): a DetailsScreen
     // grava-o nas preferências e no WorkStore e navega para aqui;
@@ -218,6 +235,24 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     var deleteTarget by remember { mutableStateOf<CategoryEntity?>(null) }
     var assignTarget by remember { mutableStateOf<FavoriteEntity?>(null) }
     var newCategoryName by remember { mutableStateOf("") }
+    // Modo selecionar (1.3.5): entra por toque longo num cartão ou pelo
+    // botão "Selecionar"; sai pelo "X" ou ao desmarcar tudo. As ações
+    // (remover dos favoritos / atribuir categoria) vivem na barra inferior.
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Atribuir categoria a várias obras de uma vez (1.3.5): reaproveita
+    // o diálogo de atribuição, com a lista das selecionadas.
+    var assignSelectionOpen by remember { mutableStateOf(false) }
+
+    fun toggleSelect(fav: FavoriteEntity) {
+        selectedKeys =
+            if (fav.workKey in selectedKeys) selectedKeys - fav.workKey else selectedKeys + fav.workKey
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedKeys = emptySet()
+    }
 
     fun savePrefs() {
         prefs.edit()
@@ -302,6 +337,20 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // Último progresso de cada obra, para o selo do cartão (1.3.2).
     val lastProgressByWork = progress.groupBy { it.workKey }
         .mapValues { (_, entries) -> entries.maxByOrNull { it.updatedAt } }
+    // Estatísticas da aba Favoritos (1.3.5, mockup v2): contagens reais
+    // sobre o tipo selecionado (Mangás/Animes). "A ler" = com progresso
+    // mas ainda não concluída; "concluído" = último capítulo lido >=
+    // total conhecido; "baixados" = com capítulos guardados offline.
+    val downloadedKeysSet = downloadedWorkKeys.toSet()
+    val readWorkKeys = progress.map { it.workKey }.toSet()
+    fun isCompleted(fav: FavoriteEntity): Boolean {
+        val last = lastProgressByWork[fav.workKey] ?: return false
+        return fav.totalChapters > 0 && last.chapterNumber >= fav.totalChapters.toFloat()
+    }
+    val statsTotal = kindFavorites.size
+    val statsReading = kindFavorites.count { it.workKey in readWorkKeys && !isCompleted(it) }
+    val statsCompleted = kindFavorites.count { isCompleted(it) }
+    val statsDownloaded = kindFavorites.count { it.workKey in downloadedKeysSet }
 
     // Contagem do cabeçalho (1.3.2): o total da biblioteca aparece SEMPRE,
     // nas duas abas, mesmo sem filtro nenhum — era o que faltava na 1.3.1,
@@ -408,6 +457,14 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             manageCategoriesOpen = true
                         }
                     )
+                    // Linha de estatísticas (1.3.5, mockup v2): obras, a ler,
+                    // concluídos e baixados, com contagens reais.
+                    LibraryStatsRow(
+                        total = statsTotal,
+                        reading = statsReading,
+                        completed = statsCompleted,
+                        downloaded = statsDownloaded
+                    )
                     // Barra compacta (1.3.4): ordenação + botão "Filtros"
                     // (mostra o filtro ativo) + grade/lista, numa só linha.
                     LibraryToolbar(
@@ -419,12 +476,26 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         gridMode = gridMode,
                         onGridModeChange = { gridMode = it; savePrefs() }
                     )
+                    // Linha "Selecionar" (1.3.5, mockup v2): entra no modo
+                    // de seleção; em modo de seleção mostra o "X" para
+                    // sair e quantas estão selecionadas; à direita, quantas
+                    // obras estão a mostrar do total.
+                    SelectionRow(
+                        selectionMode = selectionMode,
+                        selectedCount = selectedKeys.size,
+                        visibleCount = visible.size,
+                        totalCount = favorites.size,
+                        onEnterSelection = { selectionMode = true },
+                        onExitSelection = { exitSelection() }
+                    )
                     // Secção de filtros recolhível (1.3.4): estado + géneros
                     // (Temas e grade Categorias). Recolhida por defeito —
                     // era esta pilha que ocupava a tela quase toda antes
                     // da grade de mangás começar.
                     if (filtersExpanded) {
                         LibraryFilterPanel(
+                            sort = sort,
+                            onSortChange = { sort = it; savePrefs() },
                             filter = filter,
                             onFilterChange = { filter = it; savePrefs() },
                             genres = displayGenres,
@@ -458,14 +529,29 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             contentPadding = PaddingValues(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.weight(1f)
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
                                 FavoriteCard(
                                     fav = fav,
-                                    badgeText = badgeTextFor(fav, lastProgressByWork[fav.workKey]),
-                                    onClick = { openWork(fav.toWork()) },
-                                    onLongClick = { assignTarget = fav }
+                                    badgeText = combineBadges(
+                                        badgeTextFor(fav, lastProgressByWork[fav.workKey]),
+                                        newChaptersBadge(fav, lastProgressByWork[fav.workKey])
+                                    ),
+                                    selected = fav.workKey in selectedKeys,
+                                    selectionMode = selectionMode,
+                                    onClick = {
+                                        if (selectionMode) toggleSelect(fav) else openWork(fav.toWork())
+                                    },
+                                    onLongClick = {
+                                        if (!selectionMode) {
+                                            selectionMode = true
+                                            selectedKeys = setOf(fav.workKey)
+                                        } else {
+                                            toggleSelect(fav)
+                                        }
+                                    },
+                                    onToggleSelect = { toggleSelect(fav) }
                                 )
                             }
                         }
@@ -473,17 +559,50 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         LazyColumn(
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.weight(1f)
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
                                 FavoriteCard(
                                     fav = fav,
-                                    badgeText = badgeTextFor(fav, lastProgressByWork[fav.workKey]),
-                                    onClick = { openWork(fav.toWork()) },
-                                    onLongClick = { assignTarget = fav }
+                                    badgeText = combineBadges(
+                                        badgeTextFor(fav, lastProgressByWork[fav.workKey]),
+                                        newChaptersBadge(fav, lastProgressByWork[fav.workKey])
+                                    ),
+                                    selected = fav.workKey in selectedKeys,
+                                    selectionMode = selectionMode,
+                                    onClick = {
+                                        if (selectionMode) toggleSelect(fav) else openWork(fav.toWork())
+                                    },
+                                    onLongClick = {
+                                        if (!selectionMode) {
+                                            selectionMode = true
+                                            selectedKeys = setOf(fav.workKey)
+                                        } else {
+                                            toggleSelect(fav)
+                                        }
+                                    },
+                                    onToggleSelect = { toggleSelect(fav) }
                                 )
                             }
                         }
+                    }
+                    // Barra inferior do modo selecionar (1.3.5): contagem
+                    // + as duas ações reais. "Remover dos favoritos" usa
+                    // o toggleFavorite do repositório (as selecionadas já
+                    // são favoritas, por isso o toggle remove); "Atribuir
+                    // categoria" abre o diálogo de atribuição em lote.
+                    if (selectionMode) {
+                        SelectionBottomBar(
+                            selectedCount = selectedKeys.size,
+                            onRemoveFavorites = {
+                                val toRemove = visible.filter { it.workKey in selectedKeys }
+                                scope.launch {
+                                    toRemove.forEach { repository.toggleFavorite(it.toWork()) }
+                                }
+                                exitSelection()
+                            },
+                            onAssignCategory = { assignSelectionOpen = true }
+                        )
                     }
                 }
             }
@@ -710,6 +829,198 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             }
         )
     }
+
+    // Atribuir categoria às obras selecionadas (1.3.5): o mesmo diálogo
+    // de atribuição, mas aplica setWorkCategory a cada selecionada e sai
+    // do modo de seleção ao confirmar.
+    if (assignSelectionOpen) {
+        val selectedFavs = visibleFavorites.filter { it.workKey in selectedKeys }
+        AlertDialog(
+            onDismissRequest = { assignSelectionOpen = false },
+            title = { Text("Categoria") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = if (selectedFavs.size == 1) {
+                            "1 obra selecionada"
+                        } else {
+                            "${selectedFavs.size} obras selecionadas"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    CategoryOption(
+                        label = "Sem categoria",
+                        selected = selectedFavs.isNotEmpty() &&
+                            selectedFavs.all { it.categoryId == null },
+                        onClick = {
+                            scope.launch {
+                                selectedFavs.forEach {
+                                    repository.setWorkCategory(it.workKey, null)
+                                }
+                            }
+                            assignSelectionOpen = false
+                            exitSelection()
+                        }
+                    )
+                    categories.forEach { category ->
+                        CategoryOption(
+                            label = category.name,
+                            selected = selectedFavs.isNotEmpty() &&
+                                selectedFavs.all { it.categoryId == category.id },
+                            onClick = {
+                                scope.launch {
+                                    selectedFavs.forEach {
+                                        repository.setWorkCategory(it.workKey, category.id)
+                                    }
+                                }
+                                assignSelectionOpen = false
+                                exitSelection()
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { assignSelectionOpen = false }) { Text("Fechar") }
+            }
+        )
+    }
+}
+
+/**
+ * Linha de estatísticas da Biblioteca (1.3.5, mockup v2): quatro
+ * cartões compactos — obras, a ler, concluídos, baixados — com as
+ * contagens reais calculadas pela tela.
+ */
+@Composable
+private fun LibraryStatsRow(total: Int, reading: Int, completed: Int, downloaded: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StatCell(icon = Icons.Filled.Book, count = total, label = "obras")
+        StatCell(icon = Icons.Filled.MenuBook, count = reading, label = "lendo")
+        StatCell(icon = Icons.Filled.CheckCircle, count = completed, label = "concluídos")
+        StatCell(icon = Icons.Filled.Download, count = downloaded, label = "baixados")
+    }
+}
+
+/** Um cartão da linha de estatísticas: ícone, número e rótulo, centrados. */
+@Composable
+private fun StatCell(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(12.dp)
+            )
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Linha "Selecionar" da Biblioteca (1.3.5, mockup v2): fora do modo de
+ * seleção mostra o botão "Selecionar"; em modo de seleção mostra o "X"
+ * para sair e quantas estão selecionadas. À direita, quantas obras
+ * estão a mostrar do total.
+ */
+@Composable
+private fun SelectionRow(
+    selectionMode: Boolean,
+    selectedCount: Int,
+    visibleCount: Int,
+    totalCount: Int,
+    onEnterSelection: () -> Unit,
+    onExitSelection: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (selectionMode) {
+            IconButton(onClick = onExitSelection) {
+                Icon(Icons.Filled.Close, contentDescription = "Sair da seleção")
+            }
+            Text(
+                text = if (selectedCount == 1) "1 selecionado" else "$selectedCount selecionados",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        } else {
+            TextButton(onClick = onEnterSelection) { Text("Selecionar") }
+            Text(
+                text = "· $selectedCount selecionados",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = "$visibleCount de $totalCount itens",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Barra inferior do modo selecionar (1.3.5): contagem + as duas ações
+ * reais. Sem seleção, os botões ficam desativados — nada de ação
+ * decorativa.
+ */
+@Composable
+private fun SelectionBottomBar(
+    selectedCount: Int,
+    onRemoveFavorites: () -> Unit,
+    onAssignCategory: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = if (selectedCount == 1) "1 selecionado" else "$selectedCount selecionados",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        OutlinedButton(
+            onClick = onRemoveFavorites,
+            enabled = selectedCount > 0
+        ) { Text("Remover dos favoritos") }
+        OutlinedButton(
+            onClick = onAssignCategory,
+            enabled = selectedCount > 0
+        ) { Text("Atribuir categoria") }
+    }
 }
 
 /** Linha de opção do diálogo "Categoria": rádio + nome, a ocupar a largura toda. */
@@ -882,9 +1193,15 @@ private fun LibraryToolbar(
  * o género selecionado está sempre na lista (a tela acrescenta-o aos
  * 12 mais frequentes quando cai fora), por isso um filtro ativo sem
  * nenhum chip marcado é impossível.
+ *
+ * (1.3.5, mockup v2): quando aberta, a secção mostra também a
+ * ordenação ("Ordenar por"), para o painel aberto corresponder ao
+ * mockup — ordenação, status, temas e categorias.
  */
 @Composable
 private fun LibraryFilterPanel(
+    sort: LibrarySort,
+    onSortChange: (LibrarySort) -> Unit,
     filter: LibraryFilter,
     onFilterChange: (LibraryFilter) -> Unit,
     genres: List<String>,
@@ -894,7 +1211,43 @@ private fun LibraryFilterPanel(
     showClear: Boolean,
     onClearFilters: () -> Unit
 ) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
+        // Ordenar por (1.3.5, mockup v2): o mesmo menu da barra, agora
+        // também dentro do painel aberto.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Ordenar por:",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Box {
+                OutlinedButton(onClick = { sortMenuExpanded = true }) {
+                    Text(sort.label)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("▾")
+                }
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false }
+                ) {
+                    LibrarySort.values().forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                onSortChange(option)
+                                sortMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1010,10 +1363,17 @@ private fun historyDayLabel(millis: Long): String {
     }
 }
 
-/** Anime = fonte ANIME; tudo o resto (MangaFlix, Manhastro, Vegitoons, ...) é mangá. */
-private fun FavoriteEntity.isAnime(): Boolean = SourceId.fromName(source) == SourceId.ANIME
+/**
+ * Anime = fonte ANIME ou ANIMEFIRE (1.3.5); tudo o resto (MangaFlix,
+ * Manhastro, Vegitoons, ...) é mangá.
+ */
+private fun FavoriteEntity.isAnime(): Boolean =
+    SourceId.fromName(source) == SourceId.ANIME ||
+        SourceId.fromName(source) == SourceId.ANIMEFIRE
 
-private fun HistoryEntity.isAnime(): Boolean = SourceId.fromName(source) == SourceId.ANIME
+private fun HistoryEntity.isAnime(): Boolean =
+    SourceId.fromName(source) == SourceId.ANIME ||
+        SourceId.fromName(source) == SourceId.ANIMEFIRE
 
 /** Separação Mangás × Animes (1.3.1), antes de qualquer outro filtro. */
 private fun List<FavoriteEntity>.filterKind(kind: LibraryKind): List<FavoriteEntity> =
@@ -1061,7 +1421,15 @@ class LibraryGenreViewModel(private val repository: LibraryRepository) : ViewMod
 
     private var backfillStarted = false
 
-    fun backfillGenres(favorites: List<FavoriteEntity>) {
+    /**
+     * Preenchimento em segundo plano (1.3.5): só arranca quando
+     * [autoUpdateMetadata] é true — a preferência é lida pela tela
+     * (SettingsStore.autoUpdateMetadata, com fallback true enquanto a
+     * propriedade não existir). Com a preferência desligada, os géneros
+     * só chegam quando a obra é favoritada ou os detalhes são abertos.
+     */
+    fun backfillGenres(favorites: List<FavoriteEntity>, autoUpdateMetadata: Boolean = true) {
+        if (!autoUpdateMetadata) return
         if (backfillStarted) return
         val pending = favorites.filter {
             !it.isAnime() && it.genreList().isEmpty() &&
@@ -1153,6 +1521,31 @@ private fun badgeTextFor(fav: FavoriteEntity, lastProgress: ProgressEntity?): St
         else -> null
     }
 
+/**
+ * Selo de capítulos novos (1.3.5, mockup v2): "N novos" quando o total
+ * de capítulos conhecido é maior que o último capítulo lido. Só existe
+ * quando os dois valores são conhecidos — sem último capítulo lido não
+ * dá para saber o que é novo, por isso não se inventa.
+ */
+private fun newChaptersBadge(fav: FavoriteEntity, lastProgress: ProgressEntity?): String? {
+    val last = lastProgress ?: return null
+    if (fav.totalChapters <= 0) return null
+    val newCount = fav.totalChapters - last.chapterNumber.toInt()
+    if (newCount <= 0) return null
+    return if (newCount == 1) "1 novo" else "$newCount novos"
+}
+
+/**
+ * Junta o selo de progresso/total com o selo de capítulos novos num só
+ * texto: o WorkCard só tem um selo por cima da capa, por isso os dois
+ * vão juntos ("3 novos · Cap. 52") em vez de um tapar o outro.
+ */
+private fun combineBadges(mainBadge: String?, newBadge: String?): String? = when {
+    mainBadge != null && newBadge != null -> "$newBadge · $mainBadge"
+    mainBadge != null -> mainBadge
+    else -> newBadge
+}
+
 /** Reconstrói um Work a partir do favorito salvo; os detalhes são recarregados na tela de detalhes. */
 private fun FavoriteEntity.toWork(): Work = Work(
     id = workKey.substringAfter(":"),
@@ -1169,29 +1562,45 @@ private fun FavoriteEntity.toWork(): Work = Work(
 
 /**
  * Cartão de favorito com o total de capítulos por baixo (1.3.0) e o selo de
- * progresso/total por cima da capa (1.3.2); toque longo abre o diálogo para
- * atribuir a categoria da obra.
+ * progresso/total por cima da capa (1.3.2); toque longo entra no modo
+ * selecionar (1.3.5) — a atribuição de categoria de uma obra passou para
+ * a barra inferior do modo de seleção. Em modo de seleção mostra uma
+ * checkbox no canto da capa e o toque alterna a seleção.
  */
 @Composable
 private fun FavoriteCard(
     fav: FavoriteEntity,
     badgeText: String?,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onToggleSelect: () -> Unit = {}
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        WorkCard(
-            work = fav.toWork(),
-            onClick = onClick,
-            badgeText = badgeText,
-            onLongClick = onLongClick
-        )
-        if (fav.totalChapters > 0) {
-            Text(
-                text = if (fav.totalChapters == 1) "1 cap." else "${fav.totalChapters} caps.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp)
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            WorkCard(
+                work = fav.toWork(),
+                onClick = onClick,
+                badgeText = badgeText,
+                onLongClick = onLongClick
+            )
+            if (fav.totalChapters > 0) {
+                Text(
+                    text = if (fav.totalChapters == 1) "1 cap." else "${fav.totalChapters} caps.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+        if (selectionMode) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onToggleSelect() },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
             )
         }
     }
