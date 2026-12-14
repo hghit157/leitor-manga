@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,13 +27,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -58,11 +76,33 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
+import com.multifontes.leitor.data.api.AnimeFireApi
+import com.multifontes.leitor.data.api.AnimeFireStream
+import com.multifontes.leitor.data.api.AnimeFireVariant
+import com.multifontes.leitor.data.downloads.VideoDownload
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.model.Episode
+import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.ui.nav.WorkStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Player de anime com ExoPlayer próprio (Media3) + WebView (1.3.1).
+//
+// ANIMEFIRE v2 (1.3.5): quando a obra é do AnimeFire, o fluxo é
+//   resolveStream(episódio) -> ExoPlayer (HLS, mimeType explícito,
+//   Referer/Origin animefire.one + cookies do WebView) -> se resolver
+//   null OU o ExoPlayer falhar, cai para o WebView com a página do
+//   título (pageUrl) e as sondas JS existentes. O fluxo do Animes
+//   Online NÃO muda.
+// Controlos próprios em Compose por cima do PlayerView
+// (useController = false): play/pausa, -10s/+10s, seek bar com
+// tempos, tela cheia, "Pular abertura" (só dentro da abertura, quando
+// a API devolve introStartSec/introEndSec), "Baixar" (só com mp4Url)
+// e troca de variante ("Legendado", só com mais de 1 variante).
+// Sem Cast: não há Cast SDK no app e não dá para testar sem um
+// dispositivo Cast — um botão que não funciona é pior que nenhum.
+// O Arc Player continua descartado (decisão do utilizador, 1.3.1).
 //
 // Como o vídeo chega: o Animes Online guarda o embed em
 // meta_box.ero_embed — uma página do host anidrive.click/token/<token>.
@@ -212,6 +252,49 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     // episódio ou a página muda (a sonda velha não pode trocar o stream).
     var probeToken by remember { mutableStateOf(0) }
 
+    // ---------- AnimeFire v2 (1.3.5) ----------
+    // true quando a obra é do AnimeFire (o fluxo resolve -> ExoPlayer
+    // -> WebView só se aplica a ela; o Animes Online não muda).
+    val isAnimeFire = work?.source == SourceId.ANIMEFIRE
+    // Stream resolvido pelo AnimeFireApi (null = ainda por resolver ou
+    // sem stream — nesse caso o WebView com a página do título é o player).
+    var animeFireStream by remember { mutableStateOf<AnimeFireStream?>(null) }
+    // true enquanto o resolveStream está a correr.
+    var resolvingAnimeFire by remember { mutableStateOf(false) }
+    // true quando o stream atual veio do resolve do AnimeFire: o mimeType
+    // HLS é forçado (as URLs assinadas muitas vezes não têm extensão).
+    var streamForceHls by remember { mutableStateOf(false) }
+    // Posição a retomar quando o player é recriado por trocar de variante
+    // (0 = sem retoma pendente; consumida no LaunchedEffect do player).
+    var resumePositionMs by remember { mutableStateOf(0L) }
+    // Índice da opção de stream ativa (0 = HLS principal "Legendado").
+    var fireOptionIndex by remember { mutableStateOf(0) }
+    // ---------- Controlos próprios (Compose, por cima do PlayerView) ----------
+    // Posição/duração atuais do ExoPlayer, atualizadas por sondagem.
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
+    var isPlaying by remember { mutableStateOf(false) }
+    // Controlos visíveis (tocar no vídeo alterna; escondem sozinhos a
+    // tocar, ao fim de 4s).
+    var controlsVisible by remember { mutableStateOf(true) }
+    // Arrastar da seek bar (enquanto arrasta, a sondagem não a move).
+    var sliderDragging by remember { mutableStateOf(false) }
+    var sliderPos by remember { mutableStateOf(0L) }
+    // Mudo (ícone de volume da barra de controlos).
+    var muted by remember { mutableStateOf(false) }
+    // Download do MP4 do AnimeFire (só com mp4Url).
+    val scope = rememberCoroutineScope()
+    var videoDownloading by remember { mutableStateOf(false) }
+    var videoDownloadProgress by remember { mutableStateOf(-1f) }
+
+    // Opções de stream do AnimeFire: o HLS principal ("Legendado", o
+    // resolveStream corre com dubbed = false) + as variantes da API.
+    val fireStreamOptions: List<AnimeFireVariant> = run {
+        val fire = animeFireStream
+        if (fire == null) emptyList()
+        else listOf(AnimeFireVariant("Legendado", fire.hlsUrl)) + fire.variants
+    }
+
     // Avalia uma URL candidata a stream e, se for melhor que a atual,
     // torna-a o stream do episódio. Roda na UI thread (quem chama a
     // partir do shouldInterceptRequest usa view.post).
@@ -248,9 +331,12 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     // stream) para os links assinados do host não serem recusados, e
     // com o mimeType explícito quando a URL tem extensão. Libertado
     // quando o stream muda (outro episódio) ou ao sair da tela.
-    val exoPlayer = remember(streamUrl, exoHlsFallback) {
+    val exoPlayer = remember(streamUrl, exoHlsFallback, streamForceHls) {
         val url = streamUrl ?: return@remember null
-        val mime = mimeForStreamUrl(url, exoHlsFallback)
+        // AnimeFire: HLS forçado (a URL pode não ter extensão); Animes
+        // Online: só o fallback de HLS quando a URL não tem extensão.
+        val forceHls = exoHlsFallback || streamForceHls
+        val mime = mimeForStreamUrl(url, forceHls)
         val headers = mutableMapOf<String, String>()
         val referer = episode?.embedUrl ?: episode?.pageUrl
         if (!referer.isNullOrBlank()) {
@@ -301,13 +387,38 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                         useSitePlayer = true
                     }
                 })
-                setMediaItem(buildStreamMediaItem(url, exoHlsFallback))
+                setMediaItem(buildStreamMediaItem(url, forceHls))
                 prepare()
                 playWhenReady = true
             }
     }
     DisposableEffect(exoPlayer) {
         onDispose { exoPlayer?.release() }
+    }
+
+    // Sondagem do ExoPlayer para os controlos próprios: posição,
+    // duração e a tocar/pausado, a cada 500ms. Também consome a retoma
+    // pendente de uma troca de variante (seek para a posição guardada).
+    LaunchedEffect(exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (resumePositionMs > 0L) {
+            player.seekTo(resumePositionMs)
+            resumePositionMs = 0L
+        }
+        while (true) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.coerceAtLeast(0L)
+            isPlaying = player.isPlaying
+            delay(500)
+        }
+    }
+
+    // Esconde os controlos sozinhos ao fim de 4s a tocar; em pausa ficam.
+    LaunchedEffect(isPlaying, controlsVisible) {
+        if (isPlaying && controlsVisible) {
+            delay(4000)
+            controlsVisible = false
+        }
     }
 
     // ExoPlayer visível = stream capturado, sem erro e sem o utilizador
@@ -333,11 +444,42 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         exoHlsFallback = false
         exoReady = false
         probeToken = 0
+        animeFireStream = null
+        resolvingAnimeFire = false
+        streamForceHls = false
+        resumePositionMs = 0L
+        fireOptionIndex = 0
+        positionMs = 0L
+        durationMs = 0L
+        isPlaying = false
+        controlsVisible = true
+        sliderDragging = false
+        muted = false
+        videoDownloading = false
+        videoDownloadProgress = -1f
         currentUrl = episode?.embedUrl ?: episode?.pageUrl ?: ""
         val ep = episode
         val w = work
         if (ep != null && w != null) {
             runCatching { repository.saveEpisodeProgress(w, ep, WorkStore.episodes.size) }
+        }
+        // AnimeFire: resolve o stream na hora de tocar. Com HLS, toca
+        // no ExoPlayer (mimeType HLS forçado, Referer/Origin
+        // animefire.one + cookies do WebView, como o Animes Online).
+        // Sem stream (null ou exceção), fica o WebView com a página do
+        // título + sondas JS — nunca uma tela parada sem explicar.
+        if (ep != null && w?.source == SourceId.ANIMEFIRE) {
+            resolvingAnimeFire = true
+            val resolved = runCatching { AnimeFireApi().resolveStream(ep) }.getOrNull()
+            if (resolved != null && resolved.hlsUrl.isNotBlank()) {
+                animeFireStream = resolved
+                streamForceHls = true
+                streamUrl = resolved.hlsUrl
+            } else {
+                animeFireStream = null
+                streamForceHls = false
+            }
+            resolvingAnimeFire = false
         }
     }
 
@@ -351,6 +493,72 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         callback?.onCustomViewHidden()
         customView = null
         customViewCallback = null
+    }
+
+    // Controlos próprios (AnimeFire v2): avanço/recuo com clamp à duração.
+    fun seekBy(deltaMs: Long) {
+        val player = exoPlayer ?: return
+        val end = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, end)
+        player.seekTo(target)
+        positionMs = target
+        controlsVisible = true
+    }
+
+    // Troca de variante do AnimeFire (chip "Legendado"): roda pelas
+    // opções (HLS principal + variantes da API) mantendo a posição
+    // aproximada — o player é recriado e retoma no LaunchedEffect.
+    fun switchFireVariant() {
+        val options = fireStreamOptions
+        if (options.size < 2) return
+        val player = exoPlayer
+        resumePositionMs = player?.currentPosition ?: positionMs
+        fireOptionIndex = (fireOptionIndex + 1) % options.size
+        playerError = null
+        useSitePlayer = false
+        exoReady = false
+        controlsVisible = true
+        streamUrl = options[fireOptionIndex].streamUrl
+    }
+
+    // Download do MP4 do AnimeFire para files/videos/<obra>/ep<N>.mp4,
+    // com progresso e Toast no fim/erro.
+    fun startVideoDownload() {
+        val ep = episode ?: return
+        val mp4 = animeFireStream?.mp4Url ?: return
+        if (videoDownloading) return
+        val workId = ep.workId
+        val epNumber = ep.number
+        videoDownloading = true
+        videoDownloadProgress = 0f
+        scope.launch {
+            val result = VideoDownload.downloadVideo(
+                context = context,
+                workId = workId,
+                episodeNumber = epNumber,
+                url = mp4,
+            ) { done, total ->
+                videoDownloadProgress =
+                    if (total > 0L) done.toFloat() / total.toFloat() else -1f
+            }
+            videoDownloading = false
+            videoDownloadProgress = -1f
+            result
+                .onSuccess { file ->
+                    Toast.makeText(
+                        context,
+                        "Vídeo guardado: ${file.name}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+                .onFailure { error ->
+                    Toast.makeText(
+                        context,
+                        "Falha ao baixar: ${error.message ?: "erro desconhecido"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+        }
     }
 
     BackHandler(enabled = playerFullscreen || customView != null || webView?.canGoBack() == true) {
@@ -425,9 +633,21 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             // Aviso discreto sobre o player.
             Text(
                 text = when {
-                    showExoPlayer && !exoReady -> "A carregar o vídeo no player do app…"
-                    showExoPlayer -> "A tocar no player do app."
+                    isAnimeFire && resolvingAnimeFire -> "A resolver o vídeo no AnimeFire…"
+                    showExoPlayer && !exoReady ->
+                        if (isAnimeFire) {
+                            "A carregar o vídeo no player do app (AnimeFire)…"
+                        } else {
+                            "A carregar o vídeo no player do app…"
+                        }
+                    showExoPlayer ->
+                        if (isAnimeFire) {
+                            "A tocar no player do app (AnimeFire)."
+                        } else {
+                            "A tocar no player do app."
+                        }
                     streamUrl != null -> "Vídeo detectado — a tocar no player do site."
+                    isAnimeFire -> "AnimeFire sem stream direto — a tocar no player do site."
                     else -> "O vídeo roda no player do site — se pedir para abrir algo fora, volte."
                 },
                 color = Color.White.copy(alpha = 0.6f),
@@ -654,23 +874,18 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             }
 
             // Player próprio (ExoPlayer/Media3) por cima do WebView quando
-            // há stream capturado. Controlos nativos do PlayerView
-            // (play/pausa, seek, tela cheia).
+            // há stream capturado. Controlos próprios em Compose por cima
+            // (useController = false) — ver o overlay abaixo.
             if (showExoPlayer && exoPlayer != null) {
                 AndroidView(
                     factory = { ctx ->
                         PlayerView(ctx).apply {
                             player = exoPlayer
-                            useController = true
-                            setFullscreenButtonClickListener {
-                                playerFullscreen = !playerFullscreen
-                                setFullscreenButtonState(playerFullscreen)
-                            }
+                            useController = false
                         }
                     },
                     update = { view ->
                         view.player = exoPlayer
-                        view.setFullscreenButtonState(playerFullscreen)
                     },
                     onRelease = { view ->
                         view.player = null
@@ -679,11 +894,174 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                 )
             }
 
+            // Controlos próprios em Compose por cima do PlayerView
+            // (AnimeFire v2): tocar no vídeo mostra/esconde; escondem
+            // sozinhos ao fim de 4s a tocar. Sem Cast (ver o cabeçalho).
+            if (showExoPlayer && exoPlayer != null) {
+                val player = exoPlayer
+                val fire = animeFireStream
+                val introStart = fire?.introStartSec
+                val introEnd = fire?.introEndSec
+                val inIntro = introStart != null && introEnd != null &&
+                    positionMs >= (introStart * 1000).toLong() &&
+                    positionMs < (introEnd * 1000).toLong()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { controlsVisible = !controlsVisible },
+                ) {
+                    // A carregar: spinner ao centro (antes de READY).
+                    if (!exoReady && playerError == null) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    } else if (controlsVisible) {
+                        // Play/pausa ao centro, como no mockup.
+                        IconButton(
+                            onClick = {
+                                if (player.isPlaying) player.pause() else player.play()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(72.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Pausar" else "Tocar",
+                                tint = Color.White,
+                                modifier = Modifier.size(64.dp),
+                            )
+                        }
+                    }
+
+                    // "Pular abertura": só dentro da abertura, quando a
+                    // API devolve os tempos. Fica visível mesmo com os
+                    // controlos escondidos — é o motivo de existir.
+                    if (inIntro && introEnd != null) {
+                        Button(
+                            onClick = {
+                                player.seekTo((introEnd * 1000).toLong())
+                                positionMs = (introEnd * 1000).toLong()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 76.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SkipNext,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = "Pular abertura",
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+
+                    // Barra de controlos inferior.
+                    if (controlsVisible) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { seekBy(-10_000L) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Replay10,
+                                    contentDescription = "Voltar 10 segundos",
+                                    tint = Color.White,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (player.isPlaying) player.pause() else player.play()
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pausar" else "Tocar",
+                                    tint = Color.White,
+                                )
+                            }
+                            IconButton(onClick = { seekBy(10_000L) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Forward10,
+                                    contentDescription = "Avançar 10 segundos",
+                                    tint = Color.White,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    muted = !muted
+                                    player.volume = if (muted) 0f else 1f
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                    contentDescription = if (muted) "Ativar som" else "Silenciar",
+                                    tint = Color.White,
+                                )
+                            }
+                            Slider(
+                                value = (if (sliderDragging) {
+                                    sliderPos
+                                } else {
+                                    positionMs
+                                }).toFloat().coerceIn(
+                                    0f,
+                                    durationMs.coerceAtLeast(1L).toFloat(),
+                                ),
+                                onValueChange = {
+                                    sliderDragging = true
+                                    sliderPos = it.toLong()
+                                },
+                                onValueChangeFinished = {
+                                    player.seekTo(sliderPos)
+                                    positionMs = sliderPos
+                                    sliderDragging = false
+                                },
+                                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${formatTime(positionMs)} / ${formatTime(durationMs)}",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                            IconButton(
+                                onClick = { playerFullscreen = !playerFullscreen },
+                            ) {
+                                Icon(
+                                    imageVector = if (playerFullscreen) {
+                                        Icons.Filled.FullscreenExit
+                                    } else {
+                                        Icons.Filled.Fullscreen
+                                    },
+                                    contentDescription = if (playerFullscreen) {
+                                        "Sair da tela cheia"
+                                    } else {
+                                        "Tela cheia"
+                                    },
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Estado de erro: cobre a área do WebView quando a página
             // atual falhou (embed e episódio, ou só o episódio). O
             // WebView fica por baixo; "Tentar de novo" recarrega a URL
-            // atual, sem novo fallback automático.
-            if (loadError != null) {
+            // atual, sem novo fallback automático. Não cobre o ExoPlayer:
+            // no AnimeFire a página do título carrega em segundo plano e
+            // pode falhar enquanto o vídeo já toca no player do app.
+            if (loadError != null && !showExoPlayer) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -721,6 +1099,65 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             }
         }
 
+        // Chips do AnimeFire (só com o ExoPlayer a tocar, fora da tela
+        // cheia): "Legendado" só com mais de 1 variante da API; "Baixar"
+        // só com mp4Url. No Animes Online nada disto existe — a linha
+        // fica escondida e o fluxo não muda.
+        if (!playerFullscreen && showExoPlayer) {
+            val fire = animeFireStream
+            val variants = fire?.variants.orEmpty()
+            val mp4 = fire?.mp4Url
+            if (variants.size > 1 || mp4 != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Black)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (variants.size > 1) {
+                        val currentLabel = fireStreamOptions
+                            .getOrNull(fireOptionIndex)?.label
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Legendado"
+                        OutlinedButton(onClick = { switchFireVariant() }) {
+                            Icon(
+                                imageVector = Icons.Filled.ClosedCaption,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = currentLabel,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+                    if (mp4 != null) {
+                        OutlinedButton(
+                            onClick = { startVideoDownload() },
+                            enabled = !videoDownloading,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = if (videoDownloading) {
+                                    if (videoDownloadProgress >= 0f) {
+                                        "A baixar… ${(videoDownloadProgress * 100).toInt()}%"
+                                    } else {
+                                        "A baixar…"
+                                    }
+                                } else {
+                                    "Baixar"
+                                },
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Alternar entre o player do app e o do site (só com stream
         // capturado). Também mostra o erro do ExoPlayer, quando houve.
         if (!playerFullscreen && streamUrl != null) {
@@ -740,7 +1177,9 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                         exoReady = false
                         exoPlayer?.let { player ->
                             streamUrl?.let { url ->
-                                player.setMediaItem(buildStreamMediaItem(url, exoHlsFallback))
+                                player.setMediaItem(
+                                    buildStreamMediaItem(url, exoHlsFallback || streamForceHls),
+                                )
                                 player.prepare()
                                 player.playWhenReady = true
                             }
@@ -890,6 +1329,23 @@ private fun extractStreamUrlsFromJsResult(result: String?): List<String> {
         val array = org.json.JSONArray(decoded)
         List(array.length()) { i -> array.optString(i).orEmpty() }
     }.getOrNull()?.filter { it.isNotBlank() } ?: emptyList()
+}
+
+/**
+ * "754000" -> "12:34"; com horas, "1:02:03". Tempos dos controlos
+ * próprios (AnimeFire v2).
+ */
+private fun formatTime(ms: Long): String {
+    if (ms <= 0L) return "0:00"
+    val totalSeconds = ms / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
 }
 
 /**
