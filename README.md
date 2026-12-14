@@ -26,16 +26,22 @@ projeto MultiFontes.
   com o total de obras sempre visível no cabeçalho ("272 obras") e a
   contagem nos chips, separação Mangás × Animes (chips Todas | Mangás |
   Animes) e categorias próprias editáveis (criar, renomear, apagar;
-  segurar o dedo numa obra para atribuir a categoria), grade de géneros
-  nos mangás ("Temas" + "Categorias", igual à da aba Anime; os géneros
-  dos favoritos do backup são preenchidos em segundo plano), selo do capítulo
-  por cima da capa ("Cap. 52" se já leu, "352 caps" se ainda não),
-  contagem de capítulos por obra ("53 caps." no cartão, total e não
-  lidos nos detalhes), ordenação (título, recentes, mais lidos), filtro
-  (todas, não lidas, em andamento, só baixados) e grade/lista. Secção
-  "Novidades" nos Ajustes com o que mudou em cada versão.
+  segurar o dedo numa obra para atribuir a categoria) numa linha compacta
+  de abas com contagem, estilo Komikku; filtros (ordenação, estado e
+  géneros "Temas" + "Categorias") numa secção "Filtros" recolhível — os
+  géneros dos favoritos do backup são preenchidos em segundo plano e o
+  género selecionado fica sempre visível (marcado na grade e no botão
+  "Filtros · Ação"); histórico agrupado por dia ("Hoje", "Ontem" ou a
+  data); selo do capítulo por cima da capa ("Cap. 52" se já leu,
+  "352 caps" se ainda não), contagem de capítulos por obra ("53 caps."
+  no cartão, total e não lidos nos detalhes), ordenação (título,
+  recentes, mais lidos), filtro (todas, não lidas, em andamento, só
+  baixados) e grade/lista. Secção "Novidades" nos Ajustes com o que
+  mudou em cada versão. Os chips de género nos detalhes abrem a
+  Biblioteca filtrada por esse género.
 - **Configurações** — tema escuro/claro/sistema, cor de destaque (violeta,
-  rosa, verde-água, âmbar), idioma (português/inglês), layout e direção
+  rosa, verde-água, âmbar), "Preto absoluto" (fundo totalmente preto no
+  tema escuro), idioma (português/inglês), layout e direção
   de leitura, imagem de fundo personalizada (corrigida na 1.3.2: aparece
   logo que é escolhida e continua depois de reiniciar o app).
 - **Backup** — exporta/importa a biblioteca em JSON e importa backup do
