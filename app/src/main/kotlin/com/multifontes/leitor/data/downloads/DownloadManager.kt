@@ -15,8 +15,11 @@
 package com.multifontes.leitor.data.downloads
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.multifontes.leitor.data.api.ApiClient
 import com.multifontes.leitor.data.api.Sources
+import com.multifontes.leitor.data.settings.SettingsStore
 import com.multifontes.leitor.db.DatabaseProvider
 import com.multifontes.leitor.db.DownloadedChapterEntity
 import com.multifontes.leitor.db.LibraryDao
@@ -52,14 +55,16 @@ object DownloadProvider {
         instance ?: synchronized(this) {
             instance ?: DownloadManager(
                 context.applicationContext,
-                DatabaseProvider.get(context).libraryDao()
+                DatabaseProvider.get(context).libraryDao(),
+                SettingsStore(context.applicationContext)
             ).also { instance = it }
         }
 }
 
 class DownloadManager internal constructor(
     private val context: Context,
-    private val dao: LibraryDao
+    private val dao: LibraryDao,
+    private val settingsStore: SettingsStore
 ) {
 
     /** Pasta raiz dos downloads: files/downloads/. */
@@ -122,6 +127,11 @@ class DownloadManager internal constructor(
         onProgress: (downloaded: Int, total: Int) -> Unit = { _, _ -> }
     ): DownloadResult = withContext(Dispatchers.IO) {
         try {
+            // Só Wi-Fi (1.3.5): com a preferência ligada e sem Wi-Fi ativo,
+            // nem começa o download — poupa os dados móveis.
+            if (settingsStore.wifiOnlyDownloads && !isWifiConnected()) {
+                return@withContext DownloadResult.Error("Só Wi-Fi ativado — liga o Wi-Fi para baixar.")
+            }
             val source = when (chapter.source) {
                 SourceId.MANGAFLIX -> Sources.mangaFlix
                 SourceId.MANHASTRO -> Sources.manhastro
@@ -130,6 +140,7 @@ class DownloadManager internal constructor(
                 SourceId.MANGAFIRE -> Sources.mangaFire
                 SourceId.GOLDENMANGA -> Sources.goldenManga
                 SourceId.ANIME -> return@withContext DownloadResult.Error("Anime não tem download de capítulo.")
+                SourceId.ANIMEFIRE -> return@withContext DownloadResult.Error("Anime não tem download de capítulo.")
             }
             val pageUrls = try {
                 source.pages(chapter)
@@ -220,6 +231,15 @@ class DownloadManager internal constructor(
     }
 
     // ---------- Utilidades ----------
+
+    /** True quando a rede ativa é Wi-Fi (ConnectivityManager + NetworkCapabilities). */
+    internal fun isWifiConnected(): Boolean {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
 
     /** A API do Manhastro lança erro quando o capítulo é novel (só texto, sem imagens). */
     internal fun isNoImagesError(e: Exception): Boolean {
