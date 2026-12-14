@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Tema da Activity (o visual do app vive no Compose — LeitorTheme). -->
-    <style name="Theme.Leitor" parent="Theme.Material3.DayNight.NoActionBar">
+    <!-- Tema da Activity (o visual do app vive no Compose — LeitorTheme).
+         NOTA: o pai NÃO pode ser Theme.Material3.DayNight.NoActionBar —
+         o Material3 do Compose não define temas em XML (o tema vive no
+         código Kotlin, no MaterialTheme). Esse nome só existe na
+         biblioteca Material Components (Views), que o app não usa.
+         O tema da plataforma chega — o Compose desenha o resto. -->
+    <style name="Theme.Leitor" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ic_launcher_background</item>
     </style>
 </resources>
