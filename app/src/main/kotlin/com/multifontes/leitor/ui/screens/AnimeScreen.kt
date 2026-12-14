@@ -195,7 +195,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
             modifier = Modifier.padding(16.dp)
         )
         Text(
-            text = "Animes Online — o app deteta o vídeo e oferece abrir no Arc Player",
+            text = "Animes Online — o vídeo toca no player do app",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp)

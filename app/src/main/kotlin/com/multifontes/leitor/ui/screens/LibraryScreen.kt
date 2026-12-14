@@ -65,6 +65,7 @@ private const val LIBRARY_PREFS = "library_prefs"
 private const val KEY_SORT = "sort"
 private const val KEY_FILTER = "filter"
 private const val KEY_GRID = "grid"
+private const val KEY_KIND = "kind"
 
 /** Ordenação da biblioteca. */
 private enum class LibrarySort(val label: String) {
@@ -79,6 +80,18 @@ private enum class LibraryFilter(val label: String) {
     UNREAD("Não lidas"),
     IN_PROGRESS("Em andamento"),
     DOWNLOADED("Só baixados")
+}
+
+/**
+ * Separação Mangás × Animes da Biblioteca (1.3.1).
+ * Regra: source == ANIME → Animes; todas as outras fontes → Mangás.
+ * Usa o campo `source` que já existe em FavoriteEntity/HistoryEntity
+ * (nome do SourceId) — sem migração de banco.
+ */
+private enum class LibraryKind(val label: String) {
+    ALL("Todas"),
+    MANGA("Mangás"),
+    ANIME("Animes")
 }
 
 @Composable
@@ -105,12 +118,21 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
         )
     }
     var gridMode by remember { mutableStateOf(prefs.getBoolean(KEY_GRID, true)) }
+    // Separação Mangás × Animes (1.3.1): por defeito Todas, para não
+    // surpreender quem já usa a biblioteca.
+    var kind by remember {
+        mutableStateOf(
+            runCatching { LibraryKind.valueOf(prefs.getString(KEY_KIND, null) ?: "") }
+                .getOrDefault(LibraryKind.ALL)
+        )
+    }
 
     fun savePrefs() {
         prefs.edit()
             .putString(KEY_SORT, sort.name)
             .putString(KEY_FILTER, filter.name)
             .putBoolean(KEY_GRID, gridMode)
+            .putString(KEY_KIND, kind.name)
             .apply()
     }
 
@@ -122,19 +144,24 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     }
 
     // Lista filtrada/ordenada da aba Favoritos, calculada uma vez e reaproveitada
-    // pelo cabeçalho (contagem) e pela grade/lista.
-    val visibleFavorites = favorites
+    // pelo cabeçalho (contagem) e pela grade/lista. A separação Mangás/Animes
+    // (kind) aplica-se primeiro e combina com o filtro, a ordenação e a vista.
+    val kindFavorites = favorites.filterKind(kind)
+    val visibleFavorites = kindFavorites
         .filterFavorites(filter, progress, downloadedWorkKeys.toSet())
         .sortFavorites(sort, history, progress)
-    // Contagem do cabeçalho: sem filtro mostra o total; com filtro mostra
-    // quantas o filtro atual apanhou de quantas há no total.
+    // O Histórico respeita a mesma separação Mangás/Animes (1.3.1).
+    val visibleHistory = history.filterKind(kind)
+    // Contagem do cabeçalho: reflete a seleção ativa (kind + filtro).
+    // Sem filtro mostra o total da seleção; com filtro mostra quantas o
+    // filtro atual apanhou de quantas há na seleção.
     val countText = when (selectedTab) {
         0 -> if (filter == LibraryFilter.ALL) {
-            countLabel(favorites.size)
+            countLabel(kindFavorites.size)
         } else {
-            "${visibleFavorites.size} de ${countLabel(favorites.size)}"
+            "${visibleFavorites.size} de ${countLabel(kindFavorites.size)}"
         }
-        else -> countLabel(history.size, "item no histórico", "itens no histórico")
+        else -> countLabel(visibleHistory.size, "item no histórico", "itens no histórico")
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -149,6 +176,24 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
         )
+        // Seletor Mangás | Animes (1.3.1): fica acima das tabs Favoritos/
+        // Histórico e vale para as duas — é uma linha de chips, como os
+        // filtros que já existem, sem mexer no layout atual.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LibraryKind.values().forEach { option ->
+                FilterChip(
+                    selected = kind == option,
+                    onClick = { kind = option; savePrefs() },
+                    label = { Text(option.label) }
+                )
+            }
+        }
         TabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
@@ -227,9 +272,18 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier.padding(32.dp)
                         )
                     }
+                } else if (visibleHistory.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Nada nessa categoria",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(32.dp)
+                        )
+                    }
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(history) { item ->
+                        items(visibleHistory) { item ->
                             HistoryRow(item) { openWork(item.toWork()) }
                             Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                         }
@@ -308,6 +362,26 @@ private fun LibraryControls(
 /** Texto de contagem com singular/plural ("1 obra" / "261 obras"). */
 private fun countLabel(count: Int, singular: String = "obra", plural: String = "obras"): String =
     if (count == 1) "1 $singular" else "$count $plural"
+
+/** Anime = fonte ANIME; tudo o resto (MangaFlix, Manhastro, Vegitoons, ...) é mangá. */
+private fun FavoriteEntity.isAnime(): Boolean = SourceId.fromName(source) == SourceId.ANIME
+
+private fun HistoryEntity.isAnime(): Boolean = SourceId.fromName(source) == SourceId.ANIME
+
+/** Separação Mangás × Animes (1.3.1), antes de qualquer outro filtro. */
+private fun List<FavoriteEntity>.filterKind(kind: LibraryKind): List<FavoriteEntity> =
+    when (kind) {
+        LibraryKind.ALL -> this
+        LibraryKind.MANGA -> filter { !it.isAnime() }
+        LibraryKind.ANIME -> filter { it.isAnime() }
+    }
+
+private fun List<HistoryEntity>.filterKind(kind: LibraryKind): List<HistoryEntity> =
+    when (kind) {
+        LibraryKind.ALL -> this
+        LibraryKind.MANGA -> filter { !it.isAnime() }
+        LibraryKind.ANIME -> filter { it.isAnime() }
+    }
 
 /** "Não lidas" = sem nenhum progresso salvo; "Em andamento" = já começou a ler; "Só baixados" = com capítulos guardados para ler offline. */
 private fun List<FavoriteEntity>.filterFavorites(

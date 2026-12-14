@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -29,12 +30,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,12 +49,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.model.Episode
 import com.multifontes.leitor.ui.nav.WorkStore
 
-// Player de anime com WebView + Arc Player (1.3.0).
+// Player de anime com ExoPlayer próprio (Media3) + WebView (1.3.1).
 //
 // Como o vídeo chega: o Animes Online guarda o embed em
 // meta_box.ero_embed — uma página do host anidrive.click/token/<token>.
@@ -64,17 +73,49 @@ import com.multifontes.leitor.ui.nav.WorkStore
 //      se falhar (erro de rede ou HTTP, ex. 404), volta UMA vez para
 //      a página do episódio (pageUrl);
 //   2. observa as requisições do WebView (shouldInterceptRequest) e,
-//      quando aparece o stream de vídeo, mostra o botão
-//      "Assistir no Arc Player", que manda o link por ACTION_VIEW;
-//   3. sem stream detectado, o WebView continua como antes — nada de
-//      player falso: o botão só existe quando há link real.
+//      quando aparece o stream de vídeo, entrega-o ao ExoPlayer
+//      (Media3), que toca dentro do app com controlos nativos
+//      (play/pausa, seek, tela cheia). O WebView fica por baixo,
+//      em pausa, só como mecanismo que disparou o carregamento;
+//   3. sem stream detectado, o WebView continua visível e bem
+//      configurado para o player do site tocar — é o fallback.
+//      Se o ExoPlayer falhar (erro de reprodução), volta sozinho
+//      ao player do site e avisa; o utilizador pode tentar de novo
+//      no player do app pelo botão abaixo do vídeo.
 //   4. se a página do episódio também falhar, mostra um estado de
 //      erro visível com "Tentar de novo" e "Abrir no navegador" —
 //      nunca fica numa tela branca/parada sem explicar nada.
 //
-// O Arc Player (com.videoplayer.arcplayer) tem de estar instalado; sem
-// ele, o botão abre o seletor de players do sistema. O link pode ser
-// assinado e expirar — é capturado na hora, para o episódio aberto.
+// DIAGNÓSTICO 1.3.1 — por que o WebView sozinho falhava (1.3.0):
+// CONFIRMADO NO CÓDIGO (a 1.3.1 corrige):
+//   - mixedContentMode NÃO estava definido: o defeito é
+//     MIXED_CONTENT_NEVER_ALLOW, por isso qualquer recurso HTTP
+//     (o stream ou scripts do player do host) dentro da página
+//     HTTPS era bloqueado em silêncio. Agora é
+//     MIXED_CONTENT_ALWAYS_ALLOW.
+//   - Cookies de terceiros NÃO estavam aceites: o player do host
+//     pode precisar deles (sessão/token). Agora
+//     CookieManager.setAcceptThirdPartyCookies(webView, true).
+//   - databaseEnabled NÃO estava definido: alguns players usam
+//     IndexedDB/WebSQL. Agora é true.
+//   - shouldOverrideUrlLoading engolia TODAS as navegações
+//     (view.loadUrl(url) + return true), incluindo esquemas que o
+//     WebView não sabe tratar (intent://, market://) — falhavam
+//     sem explicação. Agora só http(s) fica no WebView; o resto
+//     vai para o sistema por ACTION_VIEW.
+// HIPÓTESE, NÃO TESTÁVEL DA VM (só no celular):
+//   - Cloudflare a desafiar o WebView no anidrive.click /
+//     animesonline.io (da VM os dois dão 403; o fluxo do player
+//     NÃO dá para testar aqui). Se for isto, o sintoma é a página
+//     do embed a falhar ou a ficar parada, e o fallback para a
+//     página do episódio também pode falhar — o estado de erro
+//     mostra o código e "Abrir no navegador" resolve.
+//   - O stream pode vir por HTTP (ver AndroidManifest: sem
+//     usesCleartextTraffic, o Android 9+ bloqueia tráfego HTTP
+//     fora do WebView — o ExoPlayer também falharia). Se o
+//     ExoPlayer der erro num stream HTTP, é o próximo passo.
+// O Arc Player foi descartado por decisão do utilizador (1.3.1):
+// nenhuma referência a ele resta neste ficheiro.
 
 /** User-Agent de celular para o site servir o player móvel. */
 private const val MOBILE_USER_AGENT =
@@ -104,6 +145,61 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     // URL que falhou por último; impede o onPageFinished da página de
     // erro de apagar o estado de erro antes da hora.
     var failedUrl by remember { mutableStateOf<String?>(null) }
+    // true quando o utilizador escolheu o player do site (ou o ExoPlayer
+    // falhou): o WebView fica visível mesmo com stream capturado.
+    var useSitePlayer by remember { mutableStateOf(false) }
+    // Mensagem do último erro do ExoPlayer (null = sem erro).
+    var playerError by remember { mutableStateOf<String?>(null) }
+    // Tela cheia do ExoPlayer (botão de tela cheia do PlayerView).
+    var playerFullscreen by remember { mutableStateOf(false) }
+
+    // ExoPlayer próprio: criado quando o stream é capturado, com os
+    // cabeçalhos do site (Referer + cookies do WebView) para os links
+    // assinados do host não serem recusados. Libertado quando o stream
+    // muda (outro episódio) ou ao sair da tela.
+    val exoPlayer = remember(streamUrl) {
+        val url = streamUrl ?: return@remember null
+        val headers = mutableMapOf<String, String>()
+        val referer = episode?.embedUrl ?: episode?.pageUrl
+        if (!referer.isNullOrBlank()) headers["Referer"] = referer
+        CookieManager.getInstance().getCookie(url)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { headers["Cookie"] = it }
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(MOBILE_USER_AGENT)
+            .setDefaultRequestProperties(headers)
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .build().apply {
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        playWhenReady = false
+                        playerError = error.message?.takeIf { it.isNotBlank() }
+                            ?: "Erro ao reproduzir (código ${error.errorCode})"
+                        // Volta sozinho ao player do site; o utilizador
+                        // pode tentar de novo no player do app abaixo.
+                        useSitePlayer = true
+                    }
+                })
+                setMediaItem(MediaItem.fromUri(url))
+                prepare()
+                playWhenReady = true
+            }
+    }
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer?.release() }
+    }
+
+    // ExoPlayer visível = stream capturado, sem erro e sem o utilizador
+    // ter escolhido o player do site.
+    val showExoPlayer = streamUrl != null && !useSitePlayer && playerError == null
+
+    // Quando o ExoPlayer está visível, o WebView fica em pausa para o
+    // player do site não tocar por cima (som em duplicado); quando
+    // volta ao site, o WebView retoma.
+    LaunchedEffect(showExoPlayer) {
+        if (showExoPlayer) webView?.onPause() else webView?.onResume()
+    }
 
     // Grava o episódio assistido (alimenta o tracker "Meus animes" da aba Anime).
     LaunchedEffect(episode?.id) {
@@ -111,6 +207,9 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         triedFallback = false
         loadError = null
         failedUrl = null
+        useSitePlayer = false
+        playerError = null
+        playerFullscreen = false
         currentUrl = episode?.embedUrl ?: episode?.pageUrl ?: ""
         val ep = episode
         val w = work
@@ -120,7 +219,9 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     }
 
     // Sair da tela cheia antes de voltar da tela (ou do WebView).
+    // Trata os dois modos: tela cheia do ExoPlayer e custom view do WebView.
     fun exitFullscreen() {
+        playerFullscreen = false
         val view = customView ?: return
         val callback = customViewCallback
         (activity?.window?.decorView as? ViewGroup)?.removeView(view)
@@ -129,8 +230,9 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         customViewCallback = null
     }
 
-    BackHandler(enabled = customView != null || webView?.canGoBack() == true) {
+    BackHandler(enabled = playerFullscreen || customView != null || webView?.canGoBack() == true) {
         when {
+            playerFullscreen -> playerFullscreen = false
             customView != null -> exitFullscreen()
             webView?.canGoBack() == true -> webView?.goBack()
             else -> navController.popBackStack()
@@ -164,79 +266,99 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             .background(Color.Black),
     ) {
         // Header: voltar + título do anime + "Episódio N".
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.Black)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { navController.popBackStack() }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Voltar",
-                    tint = Color.White,
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = work?.title ?: "Anime",
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "Episódio ${episode.number}" +
-                        episode.name.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty(),
-                    color = Color.White.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // Aviso discreto sobre o player do site.
-        Text(
-            text = if (streamUrl != null) {
-                "Vídeo detectado — dá para assistir no Arc Player abaixo."
-            } else {
-                "O vídeo roda no player do site — se pedir para abrir algo fora, volte."
-            },
-            color = Color.White.copy(alpha = 0.6f),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-
-        // Botão do Arc Player: só aparece quando há um link real de vídeo capturado.
-        if (streamUrl != null) {
-            Button(
-                onClick = { openInArcPlayer(context, streamUrl!!) },
+        // Escondido em tela cheia do ExoPlayer.
+        if (!playerFullscreen) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .background(Color.Black)
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Text(text = "Assistir no Arc Player", modifier = Modifier.padding(start = 8.dp))
+                IconButton(onClick = { navController.popBackStack() }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Voltar",
+                        tint = Color.White,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = work?.title ?: "Anime",
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Episódio ${episode.number}" +
+                            episode.name.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty(),
+                        color = Color.White.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+
+            // Aviso discreto sobre o player.
+            Text(
+                text = when {
+                    showExoPlayer -> "A tocar no player do app."
+                    streamUrl != null -> "Vídeo detectado — a tocar no player do site."
+                    else -> "O vídeo roda no player do site — se pedir para abrir algo fora, volte."
+                },
+                color = Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
 
-        // WebView do episódio. Recriado quando o episódio muda (key).
-        Box(modifier = Modifier.weight(1f)) {
+        // Área do vídeo: WebView por baixo, ExoPlayer por cima quando há
+        // stream. Em tela cheia do ExoPlayer ocupa a tela toda.
+        Box(
+            modifier = if (playerFullscreen) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier.weight(1f)
+            },
+        ) {
+            // WebView do episódio. Recriado quando o episódio muda (key).
             androidx.compose.runtime.key(episode.id) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.databaseEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            // 1.3.1: sem isto, recursos HTTP (stream/scripts
+                            // do host) dentro da página HTTPS eram
+                            // bloqueados em silêncio.
+                            settings.mixedContentMode =
+                                WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             settings.userAgentString = MOBILE_USER_AGENT
-                            // Mantém a navegação dentro do WebView.
+                            // 1.3.1: o player do host pode precisar de
+                            // cookies de terceiros (sessão/token).
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance()
+                                .setAcceptThirdPartyCookies(this, true)
+                            // Mantém a navegação http(s) dentro do WebView;
+                            // outros esquemas vão para o sistema.
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     url: String,
                                 ): Boolean {
-                                    view.loadUrl(url)
+                                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                                        view.loadUrl(url)
+                                        return true
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            },
+                                        )
+                                    }
                                     return true
                                 }
 
@@ -351,7 +473,7 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                                     loadError = message
                                 }
                             }
-                            // Suporte a vídeo em tela cheia.
+                            // Suporte a vídeo em tela cheia (player do site).
                             webChromeClient = object : WebChromeClient() {
                                 override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                                     val decor = activity?.window?.decorView as? ViewGroup ?: return
@@ -388,6 +510,9 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                     },
                     update = { view ->
                         webView = view
+                        // Mantém o estado de pausa do WebView coerente
+                        // quando a visibilidade do ExoPlayer muda.
+                        if (showExoPlayer) view.onPause() else view.onResume()
                     },
                     onRelease = { view ->
                         // Sai da tela cheia, se estiver nela, e destrói o WebView.
@@ -395,6 +520,32 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                         view.stopLoading()
                         view.destroy()
                         if (webView === view) webView = null
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Player próprio (ExoPlayer/Media3) por cima do WebView quando
+            // há stream capturado. Controlos nativos do PlayerView
+            // (play/pausa, seek, tela cheia).
+            if (showExoPlayer && exoPlayer != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = true
+                            setFullscreenButtonClickListener {
+                                playerFullscreen = !playerFullscreen
+                                setFullscreenButtonState(playerFullscreen)
+                            }
+                        }
+                    },
+                    update = { view ->
+                        view.player = exoPlayer
+                        view.setFullscreenButtonState(playerFullscreen)
+                    },
+                    onRelease = { view ->
+                        view.player = null
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -442,40 +593,84 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             }
         }
 
-        // Anterior / próximo episódio, por número.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.Black)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val prev = previousEpisode(episode)
-            val next = nextEpisode(episode)
-            IconButton(
-                onClick = { prev?.let { WorkStore.currentEpisode = it } },
-                enabled = prev != null,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ChevronLeft,
-                    contentDescription = "Episódio anterior",
-                    tint = Color.White,
+        // Alternar entre o player do app e o do site (só com stream
+        // capturado). Também mostra o erro do ExoPlayer, quando houve.
+        if (!playerFullscreen && streamUrl != null) {
+            if (playerError != null) {
+                Text(
+                    text = "O player do app falhou: ${playerError ?: ""}",
+                    color = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
-            Text(
-                text = "Episódio ${episode.number}",
-                color = Color.White,
-            )
-            IconButton(
-                onClick = { next?.let { WorkStore.currentEpisode = it } },
-                enabled = next != null,
+            TextButton(
+                onClick = {
+                    if (useSitePlayer) {
+                        // Tentar de novo no player do app.
+                        playerError = null
+                        useSitePlayer = false
+                        exoPlayer?.let {
+                            it.setMediaItem(MediaItem.fromUri(streamUrl!!))
+                            it.prepare()
+                            it.playWhenReady = true
+                        }
+                    } else {
+                        useSitePlayer = true
+                        exoPlayer?.playWhenReady = false
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.ChevronRight,
-                    contentDescription = "Próximo episódio",
-                    tint = Color.White,
+                Text(
+                    text = if (useSitePlayer) {
+                        "Tentar no player do app"
+                    } else {
+                        "Assistir no player do site"
+                    },
+                    color = Color.White,
                 )
+            }
+        }
+
+        // Anterior / próximo episódio, por número.
+        // Escondido em tela cheia do ExoPlayer.
+        if (!playerFullscreen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val prev = previousEpisode(episode)
+                val next = nextEpisode(episode)
+                IconButton(
+                    onClick = { prev?.let { WorkStore.currentEpisode = it } },
+                    enabled = prev != null,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronLeft,
+                        contentDescription = "Episódio anterior",
+                        tint = Color.White,
+                    )
+                }
+                Text(
+                    text = "Episódio ${episode.number}",
+                    color = Color.White,
+                )
+                IconButton(
+                    onClick = { next?.let { WorkStore.currentEpisode = it } },
+                    enabled = next != null,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Próximo episódio",
+                        tint = Color.White,
+                    )
+                }
             }
         }
     }
@@ -510,39 +705,5 @@ private fun openInBrowser(context: Context, url: String) {
         )
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(context, "Nenhum navegador disponível.", Toast.LENGTH_LONG).show()
-    }
-}
-
-/**
- * Abre o vídeo no Arc Player (com.videoplayer.arcplayer) por ACTION_VIEW.
- * Sem o Arc instalado, tenta o seletor de players do sistema; sem player
- * nenhum, avisa com Toast. Não inventa link: só recebe o capturado.
- */
-private fun openInArcPlayer(context: Context, url: String) {
-    val uri = Uri.parse(url)
-    val arcIntent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, "video/*")
-        setPackage("com.videoplayer.arcplayer")
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    try {
-        context.startActivity(arcIntent)
-        return
-    } catch (_: ActivityNotFoundException) {
-        // Arc Player não instalado: deixa o sistema escolher outro player.
-    }
-    try {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "video/*")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(
-            context,
-            "Instale o Arc Player para assistir fora do app.",
-            Toast.LENGTH_LONG,
-        ).show()
     }
 }

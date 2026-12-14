@@ -484,7 +484,7 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(text = "Episódios", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "O app deteta o vídeo e oferece abrir no Arc Player, se instalado.",
+                                text = "O app deteta o vídeo e toca no player do app.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
