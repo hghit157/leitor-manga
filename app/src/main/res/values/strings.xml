@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Nome de exibição do app (1.3.5: renomeado de "Leitor" para "Otaku Life"). -->
+    <string name="app_name">Otaku Life</string>
+
     <!-- Navegação -->
     <string name="nav_home">Início</string>
     <string name="nav_search">Buscar</string>
