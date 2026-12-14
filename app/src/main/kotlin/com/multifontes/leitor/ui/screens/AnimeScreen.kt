@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,6 +29,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -72,13 +74,25 @@ data class TrackerItem(
     val detailUrl: String,
     val watched: Float,
     val total: Int,
+    /** Fonte do anime (ANIME ou ANIMEFIRE, 1.3.5). */
+    val source: SourceId = SourceId.ANIME
 )
+
+/** Filtro do tracker "Meus animes" (1.3.5), com dados reais do Room. */
+enum class TrackerFilter(val label: String) {
+    WATCHING("Assistindo"),
+    COMPLETED("Concluídos"),
+    WANT_TO_SEE("Quero ver")
+}
 
 data class AnimeUiState(
     val isLoading: Boolean = true,
     val popular: List<Work> = emptyList(),
     val latest: List<Work> = emptyList(),
     val tracker: List<TrackerItem> = emptyList(),
+    /** Favoritos de anime sem entrada de progresso ("Quero ver"). */
+    val wantToSee: List<TrackerItem> = emptyList(),
+    val trackerFilter: TrackerFilter = TrackerFilter.WATCHING,
     val selectedGenre: String? = null,
     val error: String? = null
 )
@@ -91,10 +105,12 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
     init {
         load()
         // Tracker: progresso de anime guardado no Room + título/capa do histórico.
+        // "Quero ver": favoritos de anime (ANIME/ANIMEFIRE) sem entrada de progresso.
         viewModelScope.launch {
-            combine(repository.progress(), repository.history()) { progress, history ->
+            combine(repository.progress(), repository.history(), repository.favorites()) { progress, history, favorites ->
                 val byKey = history.associateBy { it.workKey }
-                progress.filter { it.source == SourceId.ANIME.name }
+                val animeSources = setOf(SourceId.ANIME.name, SourceId.ANIMEFIRE.name)
+                val tracker = progress.filter { it.source in animeSources }
                     .distinctBy { it.workKey }
                     .mapNotNull { p ->
                         val h = byKey[p.workKey] ?: return@mapNotNull null
@@ -104,11 +120,29 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
                             coverUrl = h.coverUrl,
                             detailUrl = h.detailUrl,
                             watched = p.chapterNumber,
-                            total = p.totalPages
+                            total = p.totalPages,
+                            source = SourceId.fromName(p.source)
                         )
                     }
-            }.collect { tracker ->
-                _state.update { it.copy(tracker = tracker) }
+                val trackedKeys = tracker.map { it.workKey }.toSet()
+                val wantToSee = favorites
+                    .filter { it.source in animeSources && it.workKey !in trackedKeys }
+                    .map { f ->
+                        // FavoriteEntity não guarda detailUrl: usa o do histórico
+                        // quando existir (a obra já foi aberta) e "" se não.
+                        TrackerItem(
+                            workKey = f.workKey,
+                            title = f.title,
+                            coverUrl = f.coverUrl,
+                            detailUrl = byKey[f.workKey]?.detailUrl ?: "",
+                            watched = 0f,
+                            total = f.totalChapters,
+                            source = SourceId.fromName(f.source)
+                        )
+                    }
+                tracker to wantToSee
+            }.collect { (tracker, wantToSee) ->
+                _state.update { it.copy(tracker = tracker, wantToSee = wantToSee) }
             }
         }
     }
@@ -118,12 +152,17 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
             _state.update { it.copy(isLoading = true, error = null) }
             try {
                 val popular = async { Sources.anime.popular(1) }
-                val latest = async { Sources.anime.latest(1) }
+                // "Atualizados hoje": latest do Animes Online E do AnimeFire.
+                val latest = async {
+                    val fromAnime = runCatching { Sources.anime.latest(1) }.getOrDefault(emptyList())
+                    val fromFire = runCatching { Sources.animeFire.latest(1) }.getOrDefault(emptyList())
+                    (fromAnime + fromFire).distinctBy { w -> w.workKey() }
+                }
                 _state.update {
                     it.copy(
                         isLoading = false,
                         popular = popular.await(),
-                        latest = latest.await().distinctBy { w -> w.workKey() }
+                        latest = latest.await()
                     )
                 }
             } catch (e: Exception) {
@@ -136,6 +175,10 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
         _state.update { it.copy(selectedGenre = genre) }
     }
 
+    fun selectTrackerFilter(filter: TrackerFilter) {
+        _state.update { it.copy(trackerFilter = filter) }
+    }
+
     /** Botões +/− do tracker: ajusta o episódio assistido sem precisar da lista de episódios. */
     fun adjustEpisode(item: TrackerItem, delta: Float) {
         val max = if (item.total > 0) item.total.toFloat() else Float.MAX_VALUE
@@ -143,7 +186,7 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
         if (newWatched == item.watched) return
         val work = Work(
             id = item.workKey.substringAfter(":"),
-            source = SourceId.ANIME,
+            source = item.source,
             title = item.title,
             coverUrl = item.coverUrl,
             description = "",
@@ -177,6 +220,22 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
         navController.navigate(Routes.DETAILS)
     }
 
+    fun openTrackerItem(item: TrackerItem) {
+        openWork(
+            Work(
+                id = item.workKey.substringAfter(":"),
+                source = item.source,
+                title = item.title,
+                coverUrl = item.coverUrl,
+                description = "",
+                genres = emptyList(),
+                status = "",
+                detailUrl = item.detailUrl,
+                extraInfo = ""
+            )
+        )
+    }
+
     // Géneros reais das obras carregadas, por frequência — chips e grade usam só estes.
     val genres = remember(state.popular, state.latest) {
         (state.popular + state.latest).flatMap { it.genres }
@@ -188,10 +247,24 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
     fun filtered(works: List<Work>): List<Work> =
         if (selectedGenre == null) works else works.filter { selectedGenre in it.genres }
 
+    // Tracker filtrado pelo estado escolhido (dados reais do Room).
+    val filteredTracker = remember(state.tracker, state.wantToSee, state.trackerFilter) {
+        when (state.trackerFilter) {
+            TrackerFilter.WATCHING -> state.tracker.filter { it.total <= 0 || it.watched < it.total }
+            TrackerFilter.COMPLETED -> state.tracker.filter { it.total > 0 && it.watched >= it.total }
+            TrackerFilter.WANT_TO_SEE -> state.wantToSee
+        }
+    }
+    // "Continuar assistindo": primeiro anime do tracker com progresso.
+    val continueWatching = remember(state.tracker) {
+        state.tracker.firstOrNull { it.watched > 0 }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = "Animes",
             style = MaterialTheme.typography.displayMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(16.dp)
         )
         Text(
@@ -215,36 +288,74 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text(text = state.error ?: "Erro ao carregar.")
+                    Text(
+                        text = state.error ?: "Erro ao carregar.",
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = { viewModel.load() }) { Text("Tentar de novo") }
                 }
             }
             else -> {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    // Tracker "Meus animes": cartões com progresso e botões +/−.
-                    if (state.tracker.isNotEmpty()) {
+                    // "Continuar assistindo": próximo episódio real + barra de progresso.
+                    if (continueWatching != null) {
+                        item { SectionHeader(title = "Continuar assistindo") }
+                        item {
+                            ContinueWatchingCard(
+                                item = continueWatching,
+                                onClick = { openTrackerItem(continueWatching) }
+                            )
+                        }
+                    }
+
+                    // Filtro por estado do tracker.
+                    if (state.tracker.isNotEmpty() || state.wantToSee.isNotEmpty()) {
                         item { SectionHeader(title = "Meus animes") }
-                        items(state.tracker) { item ->
+                        item {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(TrackerFilter.entries.size) { index ->
+                                    val filterItem = TrackerFilter.entries[index]
+                                    FilterChip(
+                                        selected = state.trackerFilter == filterItem,
+                                        onClick = { viewModel.selectTrackerFilter(filterItem) },
+                                        label = { Text(filterItem.label) }
+                                    )
+                                }
+                            }
+                        }
+                        items(filteredTracker) { item ->
                             TrackerCard(
                                 item = item,
-                                onClick = {
-                                    openWork(
-                                        Work(
-                                            id = item.workKey.substringAfter(":"),
-                                            source = SourceId.ANIME,
-                                            title = item.title,
-                                            coverUrl = item.coverUrl,
-                                            description = "",
-                                            genres = emptyList(),
-                                            status = "",
-                                            detailUrl = item.detailUrl,
-                                            extraInfo = ""
-                                        )
-                                    )
-                                },
+                                onClick = { openTrackerItem(item) },
                                 onAdjust = { delta -> viewModel.adjustEpisode(item, delta) }
                             )
+                        }
+                        if (filteredTracker.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = when (state.trackerFilter) {
+                                            TrackerFilter.WATCHING -> "Nenhum anime em andamento"
+                                            TrackerFilter.COMPLETED -> "Nenhum anime concluído"
+                                            TrackerFilter.WANT_TO_SEE -> "Nenhum anime na lista de quero ver"
+                                            // Defesa: o enum só tem estes 3 valores; o else
+                                            // existe para o `when` nunca falhar a exaustividade
+                                            // (o compile-check sem Compose já o marcou uma vez).
+                                            else -> ""
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -323,14 +434,19 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
                     if (latest.isNotEmpty()) {
-                        item { SectionHeader(title = if (selectedGenre == null) "Atualizados" else "Atualizados — $selectedGenre") }
+                        item { SectionHeader(title = if (selectedGenre == null) "Atualizados hoje" else "Atualizados hoje — $selectedGenre") }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(latest) { work ->
-                                    WorkCard(work = work, onClick = { openWork(work) }, modifier = Modifier.width(120.dp))
+                                    WorkCard(
+                                        work = work,
+                                        onClick = { openWork(work) },
+                                        modifier = Modifier.width(120.dp),
+                                        badgeText = "NOVO"
+                                    )
                                 }
                             }
                         }
@@ -351,6 +467,66 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** "Continuar assistindo": próximo episódio real e barra de progresso (1.3.5). */
+@Composable
+private fun ContinueWatchingCard(item: TrackerItem, onClick: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = item.coverUrl,
+                contentDescription = "Capa de ${item.title}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(width = 56.dp, height = 76.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceVariant)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Próximo: EP ${item.watched.toInt() + 1}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (item.total > 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { (item.watched / item.total).coerceIn(0f, 1f) },
+                        color = Primary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "EP ${item.watched.toInt()}/${item.total}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(onClick = onClick) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Continuar assistindo ${item.title}")
             }
         }
     }
@@ -385,6 +561,7 @@ private fun TrackerCard(item: TrackerItem, onClick: () -> Unit, onAdjust: (Float
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
