@@ -73,6 +73,8 @@ object WorkIdNormalizer {
             SourceId.GOLDENMANGA -> path
             // Anime não vem do backup .tachibk; não mexer.
             SourceId.ANIME -> raw
+            // AnimeFire: o id opaco já é o id da API.
+            SourceId.ANIMEFIRE -> raw
         }
     }
 
