@@ -1,17 +1,15 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-## Novidades da 1.3.5 (14/12/2026, noite) — EM CURSO (código pronto, a publicar)
+## Novidades da 1.3.5 (14/12/2026, noite) — ENTREGUE
 
-> Estado: **publicado no GitHub (25 commits, head c8bee9f), build do
-> Actions falhou na tentativa #2 com 2 erros de compilação Kotlin
-> (corrigidos localmente, a republicar só os 3 ficheiros)** +
-> verificação da APK. versionCode 9, versionName "1.3.5". Nome novo:
+> Estado: **build passou e APK 1.3.5 verificada e entregue
+> (14/12 ~19:00)**. versionCode 9, versionName "1.3.5". Nome novo:
 > **Otaku Life** (era "Leitor"; o pacote continua
 > `com.multifontes.leitor`; a capa/ícone escolhidos pelo utilizador
 > não mudam). Maior atualização até agora: layouts v2 das 7 telas +
 > correção do texto escuro + AnimeFire no player + rename.
 >
-> **Build 1.3.5 — correção (14/12, ~18:36).** A run 128 tentativa #1
+> **Build 1.3.5 — correção (14/12, ~18:36) e build final.** A run 128 tentativa #1
 > falhou no Gradle (KSP 2.2.21-2.0.5 não resolvido, transitório); a
 > tentativa #2 passou do Gradle e falhou na compilação Kotlin com 2
 > erros: (1) `LibraryScreen.kt:921` — `.weight(1f)` dentro do Column
@@ -22,8 +20,18 @@
 > → lido fora (`val context = LocalContext.current`) e usado dentro.
 > Compile-check local: 3.929 erros, todos cascata do Compose fora do
 > classpath (0× "Unresolved reference 'weight'", 0× "@Composable
-> invocations", 0 smart cast/redeclaração/sintaxe). Ficheiros a
-> republicar: LibraryScreen.kt, SearchScreen.kt, STATUS.md.
+> invocations", 0 smart cast/redeclaração/sintaxe). Ficheiros
+> republicados em 14/12 ~18:47 (3 commits, head 2430426): LibraryScreen.kt,
+> SearchScreen.kt, STATUS.md. **Run nova 49412317312 (head 2430426) —
+> success.** APK baixada do artefato `leitor-debug-apk` (24.082.411
+> bytes) e verificada com androguard: package `com.multifontes.leitor`,
+> versionName 1.3.5, versionCode 9, app_name "Otaku Life", certificado
+> SHA-256 B7731E4722A547BB5B8327159E7C2307BBA084C2AA548D49C1CEB1EAF9F7484F
+> (mesma keystore das versões anteriores). nightly.link estava com erro
+> 500 na hora — o artefato foi baixado direto da página da run no navegador.
+> APK guardada em `~/workspace/leitor-1.3.5.apk` e entregue em 14/12 ~19:00.
+> AnimeFire continua sem validação ao vivo (Cloudflare 403 a partir da VM);
+> primeiro teste fica por conta do celular dele.
 >
 > **A. Nome novo — Otaku Life.** O utilizador decidiu o nome
 > ("otaku life ou algo assim"). `AndroidManifest.xml` passa a
@@ -543,13 +551,13 @@
 > `updateFavoriteGenres` só existe uma vez por classe (DAO vs
 > repositório, classes diferentes). **Zero erros reais encontrados —
 > nada corrigido no código.**
-> `.webp` intactos (`alice_full.webp` f71bff42…, `ic_launcher_foreground.webp`
-> 1cdb6d2c…) e fora da lista de upload; zero referências a
-> `com.videoplayer.arcplayer` fora de comentários intencionais
-> (histórico do Changelog 1.2.0/1.3.1 + comentário no PlayerScreen);
-> sem +18 em lado nenhum (só as menções intencionais à decisão do
-> usuário); nada apagado; `PlayerScreen.kt` intocado (923 linhas,
-> sondas da 1.3.2 intactas).
+> `.webp` intactos (`alice_full.webp` f71bff42…,
+> `ic_launcher_foreground.webp` 1cdb6d2c…) e fora da lista de upload;
+> zero referências a `com.videoplayer.arcplayer` fora de comentários
+> intencionais (histórico do Changelog 1.2.0/1.3.1 + comentário no
+> PlayerScreen); sem +18 em lado nenhum (só as menções intencionais à
+> decisão do usuário); nada apagado; `PlayerScreen.kt` intocado (923
+> linhas, sondas da 1.3.2 intactas).
 
 ## Passo a passo para publicar a 1.3.3
 
@@ -1168,7 +1176,7 @@ A 1.2.0 ainda NÃO foi enviada — código local pronto, ver secção no topo.
   não dão para baixar; a Home continua com secções só de MangaFlix e
   Manhastro (as fontes novas aparecem na busca "Todas" e na biblioteca
   via importação).
-
+  
 ## Histórico da v1.0.0 (resumo)
 
 Código completo na noite de 13 para 14/12 (coordenador entregou parcial
