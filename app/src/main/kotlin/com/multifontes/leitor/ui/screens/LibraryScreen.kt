@@ -201,10 +201,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
-                                WorkCard(
-                                    work = fav.toWork(),
-                                    onClick = { openWork(fav.toWork()) }
-                                )
+                                FavoriteCard(fav) { openWork(fav.toWork()) }
                             }
                         }
                     } else {
@@ -214,10 +211,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
-                                WorkCard(
-                                    work = fav.toWork(),
-                                    onClick = { openWork(fav.toWork()) }
-                                )
+                                FavoriteCard(fav) { openWork(fav.toWork()) }
                             }
                         }
                     }
@@ -364,8 +358,25 @@ private fun FavoriteEntity.toWork(): Work = Work(
     genres = emptyList(),
     status = "",
     detailUrl = "",
-    extraInfo = ""
+    extraInfo = "",
+    totalChapters = totalChapters
 )
+
+/** Cartão de favorito com o total de capítulos por baixo (1.3.0); sem total conhecido, nada a mostrar. */
+@Composable
+private fun FavoriteCard(fav: FavoriteEntity, onClick: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        WorkCard(work = fav.toWork(), onClick = onClick)
+        if (fav.totalChapters > 0) {
+            Text(
+                text = if (fav.totalChapters == 1) "1 cap." else "${fav.totalChapters} caps.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+    }
+}
 
 private fun HistoryEntity.toWork(): Work = Work(
     id = workKey.substringAfter(":"),

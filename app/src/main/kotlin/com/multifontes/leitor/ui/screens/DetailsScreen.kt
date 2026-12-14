@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.ui.platform.LocalContext
 import com.multifontes.leitor.data.api.Sources
+import com.multifontes.leitor.data.api.WorkIdNormalizer
 import com.multifontes.leitor.data.downloads.DownloadManager
 import com.multifontes.leitor.data.downloads.DownloadProvider
 import com.multifontes.leitor.data.downloads.DownloadResult
@@ -83,6 +84,14 @@ data class DetailsUiState(
     val progress: ProgressEntity? = null,
     val isLoading: Boolean = true,
     val error: String? = null,
+    /**
+     * Falha ao carregar a lista (1.3.0): separada de [error] para a obra já
+     * carregada mostrar "falhou" em vez de "Nenhum capítulo encontrado."
+     * — vazio e erro são estados diferentes (modelo do Komikku). null = sem falha.
+     */
+    val chaptersError: String? = null,
+    /** Idem, para a lista de episódios de anime. */
+    val episodesError: String? = null,
     /** Chaves ("FONTE:id:capituloId") dos capítulos já baixados para ler offline. */
     val downloadedKeys: Set<String> = emptySet(),
     /** Capítulos a baixar neste momento: chave -> (páginas já gravadas, total). */
@@ -120,13 +129,13 @@ class DetailsViewModel(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null, work = work) }
+            _state.update { it.copy(isLoading = true, error = null, chaptersError = null, episodesError = null, work = work) }
             try {
                 if (work.source == SourceId.ANIME) {
                     val (fullWork, episodes) = Sources.anime.details(work)
                     WorkStore.work = fullWork
                     WorkStore.episodes = episodes
-                    _state.update { it.copy(isLoading = false, work = fullWork, episodes = episodes) }
+                    _state.update { it.copy(isLoading = false, work = fullWork, episodes = episodes, episodesError = null) }
                 } else {
                     val source = when (work.source) {
                         SourceId.MANGAFLIX -> Sources.mangaFlix
@@ -134,15 +143,47 @@ class DetailsViewModel(
                         SourceId.VEGITOONS -> Sources.vegitoons
                         SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia
                         SourceId.MANGAFIRE -> Sources.mangaFire
+                        SourceId.GOLDENMANGA -> Sources.goldenManga
                         else -> Sources.mangaFlix
                     }
-                    val (fullWork, chapters) = source.details(work)
-                    WorkStore.work = fullWork
+                    // Favoritos importados do backup guardam o caminho do
+                    // site no id (ex.: "/br/manga/<hex>") e a API espera o
+                    // id próprio — normaliza-se só para a chamada; a chave
+                    // guardada ("FONTE:id") não muda (ver WorkIdNormalizer).
+                    val apiWork = WorkIdNormalizer.normalizeWork(work)
+                    val (fullWork, chapters) = source.details(apiWork)
+                    // Repõe o id guardado na obra da UI: favorito, progresso
+                    // e downloads usam a chave guardada. Os capítulos já
+                    // trazem o workId da API (é o que o pages() do Império
+                    // precisa no caminho).
+                    val uiWork = fullWork.copy(id = work.id)
+                    WorkStore.work = uiWork
                     WorkStore.chapters = chapters
-                    _state.update { it.copy(isLoading = false, work = fullWork, chapters = chapters) }
+                    _state.update { it.copy(isLoading = false, work = uiWork, chapters = chapters, chaptersError = null) }
+                    // Total e capa para os cartões da Biblioteca (1.3.0):
+                    // grava o total conhecido e preenche a capa quando a
+                    // guardada está vazia (ex.: as 11 do Império). O UPDATE
+                    // não faz nada quando a obra não é favorita.
+                    viewModelScope.launch {
+                        runCatching {
+                            repository.updateFavoriteDetails(
+                                workKey = work.workKey(),
+                                totalChapters = chapters.size,
+                                coverUrl = fullWork.coverUrl
+                            )
+                        }
+                    }
                 }
             } catch (e: Exception) {
-                _state.update { it.copy(isLoading = false, error = "Não foi possível carregar os detalhes.") }
+                val message = loadErrorMessage(work.source, e)
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        error = "Não foi possível carregar os detalhes.",
+                        chaptersError = if (work.source == SourceId.ANIME) null else message,
+                        episodesError = if (work.source == SourceId.ANIME) message else null
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -447,6 +488,15 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            // Total de episódios, só quando a lista já carregou.
+                            if (!state.isLoading && state.episodes.isNotEmpty()) {
+                                Text(
+                                    text = if (state.episodes.size == 1) "1 episódio"
+                                    else "${state.episodes.size} episódios",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                     if (state.isLoading) {
@@ -466,7 +516,20 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         }
                         Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     }
-                    if (!state.isLoading && state.episodes.isEmpty()) {
+                    if (state.episodesError != null) {
+                        item {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = state.episodesError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(onClick = { viewModel.load() }) { Text("Tentar de novo") }
+                            }
+                        }
+                    }
+                    if (!state.isLoading && state.episodes.isEmpty() && state.episodesError == null) {
                         item {
                             Text(
                                 text = "Nenhum episódio encontrado.",
@@ -478,10 +541,13 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                 } else {
                     item {
                         val progress = state.progress
-                        val unreadCount = if (state.isLoading || state.chapters.isEmpty()) {
+                        // Total conhecido só depois de a lista carregar; antes disso
+                        // não se mostra nada (nunca "0 capítulos").
+                        val totalChapters = state.chapters.size
+                        val unreadCount = if (totalChapters == 0) {
                             null
                         } else if (progress == null) {
-                            state.chapters.size
+                            totalChapters
                         } else {
                             state.chapters.count { it.number > progress.chapterNumber }
                         }
@@ -495,9 +561,9 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                 text = "Capítulos",
                                 style = MaterialTheme.typography.titleLarge
                             )
-                            if (unreadCount != null) {
+                            if (totalChapters > 0 && unreadCount != null) {
                                 Text(
-                                    text = if (unreadCount == 0) "Em dia" else "$unreadCount capítulos não lidos",
+                                    text = chapterCountLabel(totalChapters, unreadCount, progress != null),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -565,7 +631,20 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         }
                         Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     }
-                    if (!state.isLoading && state.chapters.isEmpty()) {
+                    if (state.chaptersError != null) {
+                        item {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = state.chaptersError,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(onClick = { viewModel.load() }) { Text("Tentar de novo") }
+                            }
+                        }
+                    }
+                    if (!state.isLoading && state.chapters.isEmpty() && state.chaptersError == null) {
                         item {
                             Text(
                                 text = "Nenhum capítulo encontrado.",
@@ -580,6 +659,23 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
             }
         }
     }
+}
+
+/** Mensagem de falha de carregamento: usa o erro da fonte quando ela o diz (ex.: GoldenManga fora do ar), genérica nos outros casos. */
+private fun loadErrorMessage(source: SourceId, e: Exception): String {
+    val raw = e.message.orEmpty()
+    if (source == SourceId.GOLDENMANGA && raw.startsWith("GoldenManga:")) {
+        return raw.substringBefore(" (http")
+    }
+    return "Não foi possível carregar a lista. Verifique a conexão e tente de novo."
+}
+
+/** Total de capítulos com o que falta ler: "53 capítulos", "53 capítulos · 12 não lidos" ou "53 capítulos · Em dia". */
+private fun chapterCountLabel(total: Int, unread: Int, hasProgress: Boolean): String {
+    val totalLabel = if (total == 1) "1 capítulo" else "$total capítulos"
+    if (!hasProgress) return totalLabel
+    if (unread == 0) return "$totalLabel · Em dia"
+    return if (unread == 1) "$totalLabel · 1 não lido" else "$totalLabel · $unread não lidos"
 }
 
 @Composable

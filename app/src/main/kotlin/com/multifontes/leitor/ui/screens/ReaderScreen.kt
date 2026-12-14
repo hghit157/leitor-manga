@@ -152,6 +152,7 @@ internal class ReaderViewModel(
                         SourceId.VEGITOONS -> Sources.vegitoons
                         SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia
                         SourceId.MANGAFIRE -> Sources.mangaFire
+                        SourceId.GOLDENMANGA -> Sources.goldenManga
                         SourceId.ANIME -> error("Capítulos de anime não abrem no leitor de mangá.")
                     }
                     source.pages(newChapter)
