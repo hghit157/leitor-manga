@@ -1,8 +1,9 @@
-# Leitor — app próprio para ler mangá/manhwa e ver anime
+# Otaku Life — app próprio para ler mangá/manhwa e ver anime
 
 App Android standalone (Kotlin + Jetpack Compose), independente do Komikku.
 Criado em 14/12/2026 porque o Komikku não reconhecia as extensões do
-projeto MultiFontes.
+projeto MultiFontes. Chamava-se "Leitor" até à 1.3.4; renomeado para
+"Otaku Life" na 1.3.5 (o pacote continua `com.multifontes.leitor`).
 
 ## O que faz
 
