@@ -2,13 +2,28 @@
 
 ## Novidades da 1.3.5 (14/12/2026, noite) — EM CURSO (código pronto, a publicar)
 
-> Estado: **código completo localmente, a aguardar publicação no
-> GitHub** (a Alice publica pelo navegador) + build do Actions +
+> Estado: **publicado no GitHub (25 commits, head c8bee9f), build do
+> Actions falhou na tentativa #2 com 2 erros de compilação Kotlin
+> (corrigidos localmente, a republicar só os 3 ficheiros)** +
 > verificação da APK. versionCode 9, versionName "1.3.5". Nome novo:
 > **Otaku Life** (era "Leitor"; o pacote continua
 > `com.multifontes.leitor`; a capa/ícone escolhidos pelo utilizador
 > não mudam). Maior atualização até agora: layouts v2 das 7 telas +
 > correção do texto escuro + AnimeFire no player + rename.
+>
+> **Build 1.3.5 — correção (14/12, ~18:36).** A run 128 tentativa #1
+> falhou no Gradle (KSP 2.2.21-2.0.5 não resolvido, transitório); a
+> tentativa #2 passou do Gradle e falhou na compilação Kotlin com 2
+> erros: (1) `LibraryScreen.kt:921` — `.weight(1f)` dentro do Column
+> de `StatCell`, fora de RowScope → o `weight` passou para as 4
+> chamadas em `LibraryStatsRow` (`Modifier.weight(1f)` no Row) e o
+> `StatCell` ganhou um parâmetro `modifier`; (2)
+> `SearchScreen.kt:184` — `LocalContext.current` dentro de `remember`
+> → lido fora (`val context = LocalContext.current`) e usado dentro.
+> Compile-check local: 3.929 erros, todos cascata do Compose fora do
+> classpath (0× "Unresolved reference 'weight'", 0× "@Composable
+> invocations", 0 smart cast/redeclaração/sintaxe). Ficheiros a
+> republicar: LibraryScreen.kt, SearchScreen.kt, STATUS.md.
 >
 > **A. Nome novo — Otaku Life.** O utilizador decidiu o nome
 > ("otaku life ou algo assim"). `AndroidManifest.xml` passa a
