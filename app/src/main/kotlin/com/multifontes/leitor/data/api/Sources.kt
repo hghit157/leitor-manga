@@ -33,7 +33,7 @@ interface AnimeSource {
     suspend fun details(work: Work): Pair<Work, List<Episode>>
 }
 
-/** As 6 fontes do app, já instanciadas. */
+/** As fontes do app, já instanciadas. */
 object Sources {
     val mangaFlix: MangaSource = MangaFlixApi()
     val manhastro: MangaSource = ManhastroApi()
@@ -42,6 +42,7 @@ object Sources {
     val mangaFire: MangaSource = MangaFireApi()
     val goldenManga: MangaSource = GoldenMangaApi()
     val anime: AnimeSource = AnimesOnlineApi()
+    val animeFire: AnimeSource = AnimeFireApi()
 
     /** Fontes de mangá/manhwa (para a busca em "Todas"). */
     val mangaSources: List<MangaSource> =
