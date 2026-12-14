@@ -7,9 +7,11 @@
 // publicado há mais tempo, com artefactos verificados no Plugin Portal.
 // O app não precisa do Kotlin 2.4 — esse requisito só existia no projeto
 // da extensão (extensions-lib 1.6 do Komikku).
+//
 plugins {
     id("com.android.application") version "8.9.2" apply false
     id("org.jetbrains.kotlin.android") version "2.2.21" apply false
     id("org.jetbrains.kotlin.plugin.serialization") version "2.2.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21" apply false
     id("com.google.devtools.ksp") version "2.2.21-2.0.5" apply false
 }
