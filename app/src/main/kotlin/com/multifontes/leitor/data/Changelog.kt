@@ -1,7 +1,7 @@
 package com.multifontes.leitor.data
 
 /**
- * Registo de alterações do Leitor, mostrado na secção "Novidades" dos Ajustes.
+ * Registo de alterações do Otaku Life, mostrado na secção "Novidades" dos Ajustes.
  * A lista vai da versão mais recente para a mais antiga.
  */
 data class ChangelogEntry(
@@ -18,6 +18,21 @@ data class ChangelogEntry(
 )
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
+    ChangelogEntry(
+        version = "1.3.5",
+        points = listOf(
+            "Nome novo: o app agora é Otaku Life (o pacote continua com.multifontes.leitor e a capa/ícone não mudam)",
+            "Fonte nova de anime: AnimeFire — catálogo, busca e episódios; o player do app toca o stream HLS direto (ExoPlayer) com -10s/+10s e troca de qualidade; se o stream não for detetado, cai para o player do site (baixar episódio e pular abertura ficam escondidos — a API não expõe MP4 nem tempos de abertura)",
+            "Layouts novos e mais detalhados nas 7 telas: Início, Buscar, Biblioteca, Anime, Detalhes, Leitor e Ajustes",
+            "Corrigido o texto escuro: os textos sem cor explícita agora usam a cor do tema em todas as telas — nada mais fica preto no tema escuro",
+            "Início: Continuar lendo com barra de progresso e tempo restante, atalhos rápidos, atualizações com selo NOVO e Recomendados",
+            "Biblioteca: estatísticas (total, a ler, concluídos, baixados), selo de capítulos novos e modo selecionar (remover dos favoritos / atribuir categoria)",
+            "Detalhes: partilhar a obra, busca de capítulo/episódio e Sugestões da mesma fonte",
+            "Leitor: barra lateral de ferramentas (brilho, direção, zoom, ajustes), lista rápida de capítulos e pílula do próximo capítulo",
+            "Buscar: buscas recentes, \"Em alta\" e filtros avançados; Anime: Continuar assistindo, filtro por estado e Atualizados hoje",
+            "Ajustes: só baixar em Wi-Fi, último backup, atualizar metadados e buscar capítulos ao favoritar"
+        )
+    ),
     ChangelogEntry(
         version = "1.3.4",
         points = listOf(
