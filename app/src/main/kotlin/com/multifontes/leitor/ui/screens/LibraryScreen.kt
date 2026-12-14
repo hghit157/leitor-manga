@@ -906,19 +906,18 @@ private fun LibraryStatsRow(total: Int, reading: Int, completed: Int, downloaded
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        StatCell(icon = Icons.Filled.Book, count = total, label = "obras")
-        StatCell(icon = Icons.Filled.MenuBook, count = reading, label = "lendo")
-        StatCell(icon = Icons.Filled.CheckCircle, count = completed, label = "concluídos")
-        StatCell(icon = Icons.Filled.Download, count = downloaded, label = "baixados")
+        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.Book, count = total, label = "obras")
+        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.MenuBook, count = reading, label = "lendo")
+        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.CheckCircle, count = completed, label = "concluídos")
+        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.Download, count = downloaded, label = "baixados")
     }
 }
 
 /** Um cartão da linha de estatísticas: ícone, número e rótulo, centrados. */
 @Composable
-private fun StatCell(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
+private fun StatCell(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
     Column(
-        modifier = Modifier
-            .weight(1f)
+        modifier = modifier
             .background(
                 MaterialTheme.colorScheme.surfaceVariant,
                 RoundedCornerShape(12.dp)
