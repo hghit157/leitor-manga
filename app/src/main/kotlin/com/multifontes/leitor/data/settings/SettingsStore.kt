@@ -31,6 +31,8 @@ data class Settings(
     val readingLayout: ReadingLayout = ReadingLayout.VERTICAL,
     val readingDirection: ReadingDirection = ReadingDirection.LTR,
     val keepScreenOn: Boolean = false,
+    /** Fundo totalmente preto no tema escuro (1.3.4, ideia do Komikku). */
+    val pureBlack: Boolean = false,
 )
 
 /**
@@ -55,6 +57,7 @@ class SettingsStore(context: Context) {
     val readingLayout: ReadingLayout get() = _settings.value.readingLayout
     val readingDirection: ReadingDirection get() = _settings.value.readingDirection
     val keepScreenOn: Boolean get() = _settings.value.keepScreenOn
+    val pureBlack: Boolean get() = _settings.value.pureBlack
 
     private fun readAll(): Settings = Settings(
         themeMode = enumPref(KEY_THEME_MODE, ThemeMode.SYSTEM),
@@ -63,6 +66,7 @@ class SettingsStore(context: Context) {
         readingLayout = enumPref(KEY_READING_LAYOUT, ReadingLayout.VERTICAL),
         readingDirection = enumPref(KEY_READING_DIRECTION, ReadingDirection.LTR),
         keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
+        pureBlack = prefs.getBoolean(KEY_PURE_BLACK, false),
     )
 
     private inline fun <reified T : Enum<T>> enumPref(key: String, default: T): T {
@@ -93,6 +97,9 @@ class SettingsStore(context: Context) {
     fun setKeepScreenOn(enabled: Boolean) =
         update { putBoolean(KEY_KEEP_SCREEN_ON, enabled) }
 
+    fun setPureBlack(enabled: Boolean) =
+        update { putBoolean(KEY_PURE_BLACK, enabled) }
+
     /** Mapa das configurações atuais, para incluir no backup JSON. */
     fun toMap(): Map<String, String> {
         val s = _settings.value
@@ -103,6 +110,7 @@ class SettingsStore(context: Context) {
             "readingLayout" to s.readingLayout.name,
             "readingDirection" to s.readingDirection.name,
             "keepScreenOn" to s.keepScreenOn.toString(),
+            "pureBlack" to s.pureBlack.toString(),
         )
     }
 
@@ -130,5 +138,6 @@ class SettingsStore(context: Context) {
         const val KEY_READING_LAYOUT = "reading_layout"
         const val KEY_READING_DIRECTION = "reading_direction"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        const val KEY_PURE_BLACK = "pure_black"
     }
 }
