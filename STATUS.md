@@ -1,9 +1,269 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
+## Novidades da 1.3.5 (14/12/2026, noite) — EM CURSO (código pronto, a publicar)
+
+> Estado: **código completo localmente, a aguardar publicação no
+> GitHub** (a Alice publica pelo navegador) + build do Actions +
+> verificação da APK. versionCode 9, versionName "1.3.5". Nome novo:
+> **Otaku Life** (era "Leitor"; o pacote continua
+> `com.multifontes.leitor`; a capa/ícone escolhidos pelo utilizador
+> não mudam). Maior atualização até agora: layouts v2 das 7 telas +
+> correção do texto escuro + AnimeFire no player + rename.
+>
+> **A. Nome novo — Otaku Life.** O utilizador decidiu o nome
+> ("otaku life ou algo assim"). `AndroidManifest.xml` passa a
+> `android:label="@string/app_name"`; `app_name` = "Otaku Life" em
+> `values/strings.xml` e `values-en/strings.xml`. A saudação da
+> Início ("Leitor." → "Otaku Life.") e o AboutCard ("Versão 1.3.5")
+> atualizados; o título da tela de leitura continua "Leitor"
+> (`reader_title`, é o nome da tela, não do app). README e Changelog
+> atualizados. O estilo `Theme.Leitor` e o nome `LeitorTheme` ficam
+> como estão (só nomes internos, sem efeito visível).
+>
+> **B. AnimeFire — fonte nova de anime.** API interna descoberta a
+> partir da extensão yuzuno CloudStream/Aniyomi (commit `6a16bf79`,
+> 2026-10-05, domínio `animefire.one`), ficheiros
+> `src/pt/animefire/AnimeFire.kt` + `dto/AnimeFireDto.kt`, lidos na
+> íntegra via API do Gitea. Base `https://api.animefire.one`, todas
+> as chamadas com `?v=3`, cabeçalhos `Referer`/`Origin`
+> `https://animefire.one/`, `Accept-Language: pt-BR,pt;q=0.9,en;q=0.7`:
+> Popular `GET /animes?v=3&page={p}`; Últimos `GET /home?v=3`
+> (carrossel `key="new-episodes"`, ids de episódio; o anime-pai vem
+> de `GET /episode/{id}`, de 3 em 3, como a extensão); Busca `GET
+> /animes/pesquisar?v=3&q={q}&page={p}`; Detalhe `GET
+> /anime/{id}?v=3` (hero, seasons, episodes); Playback `GET
+> /episode/{episodeId}?v=3` → `streams[{audio,url,is_offline,
+> is_mtl}]`, `url` = playlist-mestra HLS do CDN. O scraper
+> arquivado `mestretm/anfireapi-anime-player` (`api.php`) só cobre o
+> site antigo (`animefire.plus`, slugs legados) — não serve para o
+> site atual. **Verificação ao vivo BLOQUEADA: da VM, com UA de
+> Android/Chrome, `animefire.one`, `api.animefire.one` e
+> `animefire.io` devolvem todos Cloudflare 403** ("Attention
+> Required!"). Os endpoints são os da extensão em produção, mas NÃO
+> foram validados ao vivo a partir daqui — têm de ser testados no
+> celular/IP do Brasil. O código falha como as outras fontes
+> (exceção → "tentar de novo") e o `resolveStream` devolve `null`
+> em qualquer falha, caindo para o WebView. `Episode.id` = id opaco
+> do episódio; `playbackRef` = mesmo id; `pageUrl` =
+> `https://animefire.one/anime/<animeId>?episode=<episodeId>`
+> (URL real do episódio, igual à extensão); `embedUrl = null`.
+> `resolveStream(episode, dubbed=false)`: `GET
+> /episode/{playbackRef}?v=3`, filtra `!isOffline && url != null`,
+> escolhe `audio == "dublado"` se `dubbed=true`, senão o primeiro
+> não-dublado; baixa a playlist-mestra e extrai as variantes
+> `#EXT-X-STREAM-INF` (rótulos tipo `720p (H.264)` / `720p (AV1)`,
+> URLs relativas resolvidas contra a mestra); se a playlist não
+> baixar, devolve na mesma o stream com a URL-mestra e `variants`
+> vazia — o ExoPlayer lê a mestra diretamente. **`mp4Url`,
+> `introStartSec` e `introEndSec` são sempre `null`: a API não
+> expõe link MP4 nem tempos de abertura** — por isso os botões
+> "Baixar" e "Pular abertura" do player ficam escondidos até a API
+> expor esses dados (o código deles já existe e está pronto).
+> Goyabu e Animes Vision NÃO entram (Cloudflare / player atrás de
+> propaganda). AniTube ficou fora (só faria sentido como fallback
+> WebView e complicava sem necessidade).
+>
+> **C. Player v2 (AnimeFire).** Quando a fonte é ANIMEFIRE:
+> `resolveStream` → HLS no ExoPlayer (mimeType HLS forçado, porque
+> as URLs assinadas muitas vezes não têm extensão) + Referer/Origin
+> (`animefire.one`) + cookies do WebView dos dois hosts → se
+> `null` ou se o ExoPlayer falhar, cai para o WebView com a `pageUrl`
+> (página do título/episódio) + sondas JS existentes (que já
+> capturam HLS do WebView). O overlay de erro da página só aparece
+> quando o ExoPlayer NÃO está a tocar (antes, a página do título a
+> falhar em segundo plano tapava o vídeo já a tocar). Controlos
+> próprios em Compose por cima do PlayerView (`useController =
+> false`): play/pausa, -10s/+10s, seek bar com tempo atual/total,
+> mudo, tela cheia, auto-esconder ao fim de 4 s, spinner enquanto
+> não chega a READY. "Pular abertura" só com tempos da API (hoje
+> sempre null → escondido). "Baixar" só com `mp4Url` (hoje sempre
+> null → escondido; `VideoDownload.kt` baixa o MP4 com OkHttp para
+> `files/videos/<obraId>/ep<N>.mp4`, temporário + rename atómico,
+> progresso em % e Toast). "Legendado" só com mais de 1 variante —
+> as variantes da API são QUALIDADES da playlist mestra (rótulos
+> "720p"), não legendado/dublado; o chip mostra o rótulo do stream
+> ativo e a opção inicial é o HLS principal (resolve com `dubbed =
+> false`). **Cast NÃO implementado, de propósito:** não há Cast SDK
+> no app, não dá para testar sem dispositivo Cast e um botão que não
+> funciona é pior que nenhum. Arc Player continua fora (descartado
+> na 1.3.1). O fluxo do Animes Online não muda.
+>
+> **D. Layouts v2 das 7 telas** (mockups em
+> `~/workspace/leitor-mockups/`, ficheiros `*-v2-*.webp`).
+> Adaptação com bom senso: o modelo `Work` NÃO tem nota/avaliação,
+> ano nem visualizações — nada disso foi inventado; as secções sem
+> dados ficaram escondidas ou usam dados reais.
+> - Início: Continuar lendo com barra de progresso (capítulo/total
+>   do favorito; sem total conhecido, só "Cap. X") e tempo restante
+>   estimado (páginas restantes × 20 s; para anime, "Próximo: EP
+>   n+1"); Atalhos rápidos reais (Downloads grava
+>   `filter=DOWNLOADED` em `library_prefs` e abre a Biblioteca com
+>   filtros expandidos; Categorias abre a Biblioteca com filtros
+>   expandidos; Histórico abre a Biblioteca; Estatísticas abre um
+>   diálogo com contagens reais); "Lançamentos" passou a
+>   "Atualizações" com selo NOVO (listas `latest`); "Recomendados"
+>   por géneros em comum com os favoritos, sem selo de nota.
+> - Biblioteca: estatísticas reais (total, a ler, concluídos,
+>   baixados); selo de capítulos novos (`"N novos"`, combinado com
+>   o selo de capítulo existente: `"3 novos · Cap. 52"`); modo
+>   selecionar (long-press ou botão "Selecionar", checkboxes,
+>   "Remover dos favoritos" e "Atribuir categoria" em lote — o
+>   long-press antes abria o diálogo individual de categoria, que
+>   continua no código mas sem entrada pela UI); painel Filtros
+>   continua recolhível e FECHADO por defeito (decisão da 1.3.4) e
+>   ganhou a linha "Ordenar por"; a correção do filtro invisível
+>   está intacta; o preenchimento de géneros em segundo plano só
+>   arranca com `SettingsStore.autoUpdateMetadata` ligado
+>   (reativo, via `settings` StateFlow).
+> - Detalhes: avaliação com estrelas ESCONDIDA (sem dados); selos
+>   só com o que existe (status, fonte, total de capítulos/
+>   episódios); "Compartilhar" novo (ACTION_SEND com título +
+>   detailUrl); busca de capítulo/episódio em tempo real (por
+>   número ou nome); "Sugestões" (populares da mesma fonte com
+>   géneros em comum, até 6, sem nota; escondida se vazia); ramo
+>   ANIMEFIRE ligado (`Sources.animeFire`); `fetchDetailsOnFavorite`
+>   ligado (só atualiza total/géneros do favorito quando a pref
+>   está ligada).
+> - Ajustes: secções Leitura / Downloads / Backup / Sobre /
+>   Novidades; "Baixar só no Wi-Fi" (pref `wifiOnlyDownloads`,
+>   default false; `DownloadManager.downloadChapter` verifica
+>   `ConnectivityManager` + `TRANSPORT_WIFI` e devolve erro sem
+>   tocar na rede); "Último backup" (timestamp em
+>   `lastBackupAtMillis`, gravado na BackupScreen após exportar/
+>   restaurar/importar com sucesso; "há X min/h/dias" ou "Nunca");
+>   Sobre com `CHANGELOG.first().version` ("Ver novidades"
+>   expande a secção); "Licenças e termos" fora (não existe esse
+>   conteúdo); prefs novas `autoUpdateMetadata` e
+>   `fetchDetailsOnFavorite` (default true), todas no `toMap()` do
+>   backup JSON.
+> - Buscar: buscas recentes persistidas (`SearchHistoryStore`,
+>   SharedPreferences `leitor_search_history`, máx. 10, chips
+>   tocáveis + limpar); "Em alta" = 5 primeiros populares reais
+>   (MangaFlix + Manhastro); FAB com filtros avançados reais
+>   (Estado por `Work.status`, Ordenar Título A–Z / Mais recentes;
+>   Ano fora, sem dados); chip "AnimeFire" novo; "Todas" inclui
+>   AnimeFire + Animes Online.
+> - Anime: "Continuar assistindo" (primeiro do tracker com
+>   progresso, "Próximo: EP n+1", barra de progresso); filtro por
+>   estado (Assistindo / Concluídos / Quero ver — favoritos de
+>   anime sem progresso); calendário da semana FORA (sem dados de
+>   agenda); "Atualizados hoje" com selo NOVO (latest do Animes
+>   Online + AnimeFire); tracker inclui ANIMEFIRE.
+> - Leitor: barra lateral de ferramentas (Brilho — slider 0.1–1.0
+>   via `window.attributes.screenBrightness`, só na janela do app,
+>   reposto para o sistema ao sair da tela; Direção — alterna a
+>   pref LTR/RTL; Zoom — mesmo estado do duplo toque, 1x↔2x;
+>   Ajustes — diálogo com layout/direção/manter tela ligada, tudo
+>   via SettingsStore); lista rápida de capítulos (diálogo com
+>   `WorkStore.chapters`, atual destacado); slider de páginas
+>   mantido; pílula "Próximo capítulo" (só quando há próximo).
+>
+> **E. Correção do texto escuro (o motivo original da 1.3.5).**
+> `AppBackground.kt`: o `content()` agora corre dentro de
+> `CompositionLocalProvider(LocalContentColor provides
+> MaterialTheme.colorScheme.onBackground)` — no Material3 o tema
+> não define cor de conteúdo por defeito (fica preto) e o Scaffold
+> transparente não a fornece; forçar `onBackground` na raiz resolve
+> todas as telas de uma vez (textos com cor explícita não mudam).
+>
+>   o enum ganhar o ANIMEFIRE, o nome guardado continua a ser "ANIMEFIRE"
+>   e isto segue a funcionar sem tocar aqui).
+>
+>   o enum ganhar o ANIMEFIRE, o nome guardado continua a ser "ANIMEFIRE"
+>   e isto segue a funcionar sem tocar aqui).
+>
+> **F. Integração (coordenador).** Ramos `when` exaustivos que
+> precisavam do ANIMEFIRE, completados: `DownloadManager.kt:135`
+> (ANIMEFIRE → erro "Anime não tem download de capítulo.", igual
+> ao ANIME), `WorkIdNormalizer.kt:45` (ANIMEFIRE → `raw`, o id
+> opaco já é o id da API), `ReaderScreen.kt:176` (ANIMEFIRE →
+> erro igual ao ANIME). Verificações por string (`source ==
+> "ANIMEFIRE"`) trocadas pelo enum em `LibraryScreen.isAnime()` e
+> `HomeScreen.isAnimeSource()`; o TODO(1.3.5) da LibraryScreen
+> (leitura direta da chave `auto_update_metadata`) trocado pela
+> propriedade reativa `SettingsStore.autoUpdateMetadata`. O atalho
+> Downloads da Início foi verificado: `LibraryFilter.valueOf
+> ("DOWNLOADED")` existe e a LibraryScreen lê `KEY_FILTER` de
+> `library_prefs` ao abrir. **Compile-check local (kotlinc 2.4.21,
+> JDK 17 em `~/workspace/.compile-check/`, classpath de sempre +
+> plugin de serialização, logs em `/tmp/check135-full.log` e
+> `/tmp/check135-full2.log`): 3.923 erros contra 2.984 da baseline
+> 1.3.4 — o aumento é todo cascata do Compose/Android fora do
+> classpath (as 7 telas reescritas/expandidas + 3 ficheiros novos
+> usam muito mais Compose); zero erros genuínos: `AnimeFireApi.kt`,
+> `Models.kt`, `Sources.kt`, `VideoDownload.kt`,
+> `SearchHistoryStore.kt`, `Changelog.kt` e `WorkIdNormalizer.kt`
+> têm 0 erros; nenhum erro de sintaxe em lado nenhum; nenhum smart
+> cast; nenhuma redeclaração/sobrecarga em conflito. Os "unresolved
+> reference" aos símbolos novos (`autoUpdateMetadata`,
+> `wifiOnlyDownloads`, `lastBackupAtMillis`,
+> `fetchDetailsOnFavorite`) são a mesma cascata que o código 1.3.4
+> já tinha (`settings.themeMode` dá o mesmo erro nas linhas
+> 77/82/87 do SettingsScreen); os 4 erros do DownloadManager são
+> APIs do Android SDK (`NetworkCapabilities`/`activeNetwork`) que
+> o stub não tem; os 2 do SettingsStore são APIs de locale
+> pré-existentes (`setLocale`/`createConfigurationContext`) também
+> fora do stub; o erro "suspend só em coroutine" no `resolveStream`
+> do PlayerScreen é idêntico ao da chamada pré-existente
+> `saveEpisodeProgress` na mesma função (`LaunchedEffect` por
+> resolver sem Compose). Os 3 "type mismatch" com tipos concretos
+> (AnimeScreen:399, DetailsScreen:765, HomeScreen:324) foram
+> verificados à mão contra as declarações (`genres` é
+> `List<String>`, `downloading` é `Map<String, Pair<Int, Int>>`,
+> `historyByKey` é `Map<String, HistoryEntity>`) — os tipos
+> batem, são inferência do compilador sobre tipos-erro da cascata.
+> Um único erro de exaustividade apareceu na 1ª passagem
+> (`AnimeScreen.kt:346`, `when (state.trackerFilter)` com os 3
+> valores cobertos — a cascata do `collectAsState` por resolver;
+> reproduzido em isolado que um `when` limpo de 3 ramos compila
+> com exit 0) e foi corrigido com um ramo `else -> ""` defensivo;
+> **a 2ª passagem (pós-correção) tem 3.923 erros — exatamente −1 —
+> e zero erros de exaustividade e zero de sintaxe.** Auditoria
+> dos 3 padrões que já falharam o build: (a) `const val` só
+> literais/constantes (novo: `LATEST_PAGE_SIZE`, `MAX_LATEST_
+> BATCHES`, as chaves das prefs novas, `LIBRARY_FILTER_KEY`);
+> (b) nenhum smart cast em propriedade delegada; (c) nenhuma
+> sobrecarga nova com mesma assinatura JVM (o `AFAnime` duplicado
+> no grep são duas extensões diferentes, `toWork()` e
+> `preferredTitle()`; o `details`/`popular`/`search`/`latest` do
+> Sources.kt são os métodos das duas interfaces).
+>
+> **G. Por testar no celular (só lá dá):** tudo o que é runtime —
+> o resolve do AnimeFire contra o site real (incl. Cloudflare),
+> o HLS a tocar no ExoPlayer, o fallback WebView, a troca de
+> variante, os controlos em tela cheia, as 7 telas v2, o texto
+> escuro no tema escuro, o Wi-Fi a bloquear downloads e o "Último
+> backup". O player do Animes Online continua como antes.
+
 ## Novidades da 1.3.4 (14/12/2026, tarde)
 
 > Estado em 14/12/2026 (~15:14): **1.3.4 BUILD PASSOU — APK ENTREGUE**
-> Run 101 (id 49367236027, commit 4c439c7, "STATUS build fix"): `completed` / `success` (~3m18s). APK baixada e verificada com androguard: package `com.multifontes.leitor`, versionName `1.3.4`, versionCode 8, assinatura SHA-256 `B7731E4722A547BB5B8327159E7C2307BBA084C2AA548D49C1CEB1EAF9F7484F` (igual à keystore fixa), 23.885.395 bytes (~22,8 MB). Guardada em `~/workspace/leitor-1.3.4.apk` e entregue ao usuário às ~15:14. Nota: o download via nightly.link falhou (erro 500 persistente); o artefato foi baixado pelo navegador logado como hghit157 na página da run. Os 12 ficheiros subiram ao `hghit157/leitor-manga` às ~14:38 (102 commits, versionCode 8). O primeiro build sobre o estado completo falhou: run 49362498102, commit 24faa2f, passo "Build debug APK" (3m05s), "Upload APK" skipped. Anotação pública genérica ("Process completed with exit code 1)"); o erro exato está no log completo, que exige login no GitHub — o navegador desta sessão não conseguiu entrar com o login salvo. Auditoria local aos ficheiros 1.3.4 não achou erro óbvio (Theme/SettingsStore/LibraryScreen/ DetailsScreen/WorkStore: referências conferidas). Próximo passo: ler o log com login (navegador do celular, já logado como hghit157) e corrigir o que ele apontar. Pedido pelo usuário depois de testar a 1.3.3, com um vídeo do Komikku Stable 1.14.2 como referência de layout e configurações. Queixa principal: as secções da Biblioteca ocupavam a tela quase toda antes da grade de mangás começar. Ideia marcada por ele no fim do vídeo (seta vermelha): os chips de género nos detalhes de um mangá.
+> Run 101 (id 49367236027, commit 4c439c7, "STATUS build fix"):
+> `completed` / `success` (~3m18s). APK baixada e verificada com
+> androguard: package `com.multifontes.leitor`, versionName `1.3.4`,
+> versionCode 8, assinatura SHA-256
+> `B7731E4722A547BB5B8327159E7C2307BBA084C2AA548D49C1CEB1EAF9F7484F`
+> (igual à keystore fixa), 23.885.395 bytes (~22,8 MB). Guardada em
+> `~/workspace/leitor-1.3.4.apk` e entregue ao usuário às ~15:14.
+> Nota: o download via nightly.link falhou (erro 500 persistente);
+> o artefato foi baixado pelo navegador logado como hghit157 na
+> página da run. Os 12 ficheiros subiram ao `hghit157/leitor-manga`
+> às ~14:38 (102 commits, versionCode 8). O primeiro build sobre o
+> estado completo falhou: run 49362498102, commit 24faa2f, passo
+> "Build debug APK" (3m05s), "Upload APK" skipped. Anotação pública
+> genérica ("Process completed with exit code 1."); o erro exato
+> está no log completo, que exige login no GitHub — o navegador
+> desta sessão não conseguiu entrar com o login salvo. Auditoria
+> local aos ficheiros 1.3.4 não achou erro óbvio
+> (Theme/SettingsStore/LibraryScreen/ DetailsScreen/WorkStore:
+> referências conferidas). Próximo passo: ler o log com login
+> (navegador do celular, já logado como hghit157) e corrigir o que
+> ele apontar. Pedido pelo usuário depois de testar a 1.3.3, com um
+> vídeo do Komikku Stable 1.14.2 como referência de layout e
+> configurações. Queixa principal: as secções da Biblioteca
+> ocupavam a tela quase toda antes da grade de mangás começar.
+> Ideia marcada por ele no fim do vídeo (seta vermelha): os chips
+> de género nos detalhes de um mangá.
 >
 > **Correção do build (14/12/2026, ~15:00 — SEM APK AINDA):** o log
 > do Actions (run 49362498102, lido ao vivo pelo navegador) mostra
