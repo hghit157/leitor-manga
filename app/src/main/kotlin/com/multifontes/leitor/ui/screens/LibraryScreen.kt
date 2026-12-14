@@ -2,6 +2,8 @@ package com.multifontes.leitor.ui.screens
 
 import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,7 +77,8 @@ private enum class LibrarySort(val label: String) {
 private enum class LibraryFilter(val label: String) {
     ALL("Todas"),
     UNREAD("Não lidas"),
-    IN_PROGRESS("Em andamento")
+    IN_PROGRESS("Em andamento"),
+    DOWNLOADED("Só baixados")
 }
 
 @Composable
@@ -84,6 +87,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val favorites by repository.favorites().collectAsState(initial = emptyList())
     val history by repository.history().collectAsState(initial = emptyList())
     val progress by repository.progress().collectAsState(initial = emptyList())
+    val downloadedWorkKeys by repository.downloadedWorkKeys().collectAsState(initial = emptyList())
 
     // Preferências da biblioteca (ordenação, filtro e grade/lista), sem nova dependência.
     val context = LocalContext.current
@@ -117,11 +121,33 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
         navController.navigate(Routes.DETAILS)
     }
 
+    // Lista filtrada/ordenada da aba Favoritos, calculada uma vez e reaproveitada
+    // pelo cabeçalho (contagem) e pela grade/lista.
+    val visibleFavorites = favorites
+        .filterFavorites(filter, progress, downloadedWorkKeys.toSet())
+        .sortFavorites(sort, history, progress)
+    // Contagem do cabeçalho: sem filtro mostra o total; com filtro mostra
+    // quantas o filtro atual apanhou de quantas há no total.
+    val countText = when (selectedTab) {
+        0 -> if (filter == LibraryFilter.ALL) {
+            countLabel(favorites.size)
+        } else {
+            "${visibleFavorites.size} de ${countLabel(favorites.size)}"
+        }
+        else -> countLabel(history.size, "item no histórico", "itens no histórico")
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
             text = "Biblioteca",
             style = MaterialTheme.typography.displayMedium,
-            modifier = Modifier.padding(16.dp)
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
+        )
+        Text(
+            text = countText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
         )
         TabRow(selectedTabIndex = selectedTab) {
             Tab(
@@ -148,9 +174,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         )
                     }
                 } else {
-                    val visible = favorites
-                        .filterFavorites(filter, progress)
-                        .sortFavorites(sort, history, progress)
+                    val visible = visibleFavorites
                     LibraryControls(
                         sort = sort,
                         onSortChange = { sort = it; savePrefs() },
@@ -272,6 +296,7 @@ private fun LibraryControls(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -286,16 +311,22 @@ private fun LibraryControls(
     }
 }
 
-/** "Não lidas" = sem nenhum progresso salvo; "Em andamento" = já começou a ler. */
+/** Texto de contagem com singular/plural ("1 obra" / "261 obras"). */
+private fun countLabel(count: Int, singular: String = "obra", plural: String = "obras"): String =
+    if (count == 1) "1 $singular" else "$count $plural"
+
+/** "Não lidas" = sem nenhum progresso salvo; "Em andamento" = já começou a ler; "Só baixados" = com capítulos guardados para ler offline. */
 private fun List<FavoriteEntity>.filterFavorites(
     filter: LibraryFilter,
-    progress: List<ProgressEntity>
+    progress: List<ProgressEntity>,
+    downloadedWorkKeys: Set<String> = emptySet()
 ): List<FavoriteEntity> {
     val readKeys = progress.map { it.workKey }.toSet()
     return when (filter) {
         LibraryFilter.ALL -> this
         LibraryFilter.UNREAD -> filter { it.workKey !in readKeys }
         LibraryFilter.IN_PROGRESS -> filter { it.workKey in readKeys }
+        LibraryFilter.DOWNLOADED -> filter { it.workKey in downloadedWorkKeys }
     }
 }
 

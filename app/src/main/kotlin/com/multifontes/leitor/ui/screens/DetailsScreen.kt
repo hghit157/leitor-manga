@@ -50,7 +50,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.ui.platform.LocalContext
 import com.multifontes.leitor.data.api.Sources
+import com.multifontes.leitor.data.downloads.DownloadManager
+import com.multifontes.leitor.data.downloads.DownloadProvider
+import com.multifontes.leitor.data.downloads.DownloadResult
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.db.ProgressEntity
 import com.multifontes.leitor.model.Chapter
@@ -76,10 +82,29 @@ data class DetailsUiState(
     val isFavorite: Boolean = false,
     val progress: ProgressEntity? = null,
     val isLoading: Boolean = true,
-    val error: String? = null
+    val error: String? = null,
+    /** Chaves ("FONTE:id:capituloId") dos capítulos já baixados para ler offline. */
+    val downloadedKeys: Set<String> = emptySet(),
+    /** Capítulos a baixar neste momento: chave -> (páginas já gravadas, total). */
+    val downloading: Map<String, Pair<Int, Int>> = emptyMap(),
+    /** Capítulos sem imagens (novel do Manhastro): não mostram botão de download. */
+    val noImageChapters: Set<String> = emptySet(),
+    val downloadError: String? = null,
+    val downloadingAll: Boolean = false
 )
 
-class DetailsViewModel(private val repository: LibraryRepository) : ViewModel() {
+/** Estado do botão de download de um capítulo na lista. */
+private sealed interface ChapterDownloadUi {
+    data object NotDownloaded : ChapterDownloadUi
+    data class Downloading(val done: Int, val total: Int) : ChapterDownloadUi
+    data object Downloaded : ChapterDownloadUi
+    data object NoImages : ChapterDownloadUi
+}
+
+class DetailsViewModel(
+    private val repository: LibraryRepository,
+    private val downloadManager: DownloadManager
+) : ViewModel() {
 
     private val _state = MutableStateFlow(DetailsUiState())
     val state = _state.asStateFlow()
@@ -106,6 +131,9 @@ class DetailsViewModel(private val repository: LibraryRepository) : ViewModel() 
                     val source = when (work.source) {
                         SourceId.MANGAFLIX -> Sources.mangaFlix
                         SourceId.MANHASTRO -> Sources.manhastro
+                        SourceId.VEGITOONS -> Sources.vegitoons
+                        SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia
+                        SourceId.MANGAFIRE -> Sources.mangaFire
                         else -> Sources.mangaFlix
                     }
                     val (fullWork, chapters) = source.details(work)
@@ -123,6 +151,11 @@ class DetailsViewModel(private val repository: LibraryRepository) : ViewModel() 
             }
         }
         viewModelScope.launch {
+            repository.downloadedChapterKeys(work.workKey()).collect { keys ->
+                _state.update { it.copy(downloadedKeys = keys.toSet()) }
+            }
+        }
+        viewModelScope.launch {
             _state.update { it.copy(progress = repository.getProgress(work.workKey())) }
         }
     }
@@ -133,15 +166,61 @@ class DetailsViewModel(private val repository: LibraryRepository) : ViewModel() 
             runCatching { repository.toggleFavorite(work) }
         }
     }
+
+    /** Baixa um capítulo para ler offline (só mangá/manhwa). */
+    fun downloadChapter(chapter: Chapter) {
+        val work = _state.value.work ?: return
+        if (work.source == SourceId.ANIME) return
+        viewModelScope.launch {
+            downloadChapterInternal(work, chapter)
+        }
+    }
+
+    /** Baixa todos os capítulos ainda não baixados, um a seguir ao outro. */
+    fun downloadAll() {
+        val work = _state.value.work ?: return
+        if (work.source == SourceId.ANIME) return
+        viewModelScope.launch {
+            _state.update { it.copy(downloadingAll = true, downloadError = null) }
+            for (chapter in _state.value.chapters) {
+                downloadChapterInternal(work, chapter)
+            }
+            _state.update { it.copy(downloadingAll = false) }
+        }
+    }
+
+    /** Um download, com progresso e tratamento de novel/erro; ignora capítulos já tratados. */
+    private suspend fun downloadChapterInternal(work: Work, chapter: Chapter) {
+        val key = downloadManager.chapterKey(work, chapter)
+        val current = _state.value
+        if (key in current.downloadedKeys || current.downloading.containsKey(key) ||
+            chapter.id in current.noImageChapters
+        ) return
+        _state.update { it.copy(downloadError = null, downloading = it.downloading + (key to (0 to 0))) }
+        when (val result = downloadManager.downloadChapter(work, chapter) { done, total ->
+            _state.update { it.copy(downloading = it.downloading + (key to (done to total))) }
+        }) {
+            is DownloadResult.Success -> Unit // o Flow de downloadedKeys atualiza o selo
+            DownloadResult.NoImages -> {
+                _state.update { it.copy(noImageChapters = it.noImageChapters + chapter.id) }
+            }
+            is DownloadResult.Error -> {
+                _state.update { it.copy(downloadError = result.message) }
+            }
+        }
+        _state.update { it.copy(downloading = it.downloading - key) }
+    }
 }
 
 @Composable
 fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
-    val factory = remember(repository) {
+    val context = LocalContext.current
+    val downloadManager = remember(context) { DownloadProvider.get(context) }
+    val factory = remember(repository, downloadManager) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                DetailsViewModel(repository) as T
+                DetailsViewModel(repository, downloadManager) as T
         }
     }
     val viewModel: DetailsViewModel = viewModel(factory = factory)
@@ -275,9 +354,9 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
 
-                // Selo de progresso + botão Continuar.
+                // Selo de progresso + botão Continuar (só mangá/manhwa — anime tem o seu abaixo).
                 val progress = state.progress
-                if (progress != null) {
+                if (progress != null && work.source != SourceId.ANIME) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
@@ -308,6 +387,38 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
                 }
+                // Anime: episódio assistido + botão Continuar para o player.
+                if (progress != null && work.source == SourceId.ANIME) {
+                    item {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(
+                                text = "Assistido até o ep. ${progress.chapterNumber.toInt()}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Accent.copy(alpha = 0.15f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    val episode = state.episodes.firstOrNull { it.number == progress.chapterNumber }
+                                        ?: state.episodes.firstOrNull { it.number > progress.chapterNumber }
+                                    if (episode != null) {
+                                        WorkStore.currentEpisode = episode
+                                        navController.navigate(Routes.PLAYER)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Continuar — Ep. ${progress.chapterNumber.toInt()}")
+                            }
+                        }
+                    }
+                }
 
                 // Botão Favoritar.
                 item {
@@ -332,7 +443,7 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(text = "Episódios", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "Os episódios abrem no player embutido (WebView).",
+                                text = "O app deteta o vídeo e oferece abrir no Arc Player, se instalado.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -374,6 +485,11 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         } else {
                             state.chapters.count { it.number > progress.chapterNumber }
                         }
+                        // Capítulos que ainda dá para baixar (exclui baixados e novels sem imagens).
+                        val remainingToDownload = state.chapters.filter { chapter ->
+                            val key = downloadManager.chapterKey(work, chapter)
+                            key !in state.downloadedKeys && chapter.id !in state.noImageChapters
+                        }
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
                                 text = "Capítulos",
@@ -384,6 +500,36 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     text = if (unreadCount == 0) "Em dia" else "$unreadCount capítulos não lidos",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (state.downloadedKeys.isNotEmpty()) {
+                                Text(
+                                    text = "${state.downloadedKeys.size} baixado(s) para ler offline",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Accent
+                                )
+                            }
+                            if (remainingToDownload.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FilledTonalButton(
+                                    onClick = { viewModel.downloadAll() },
+                                    enabled = !state.downloadingAll,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.Download, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        if (state.downloadingAll) "Baixando..."
+                                        else "Baixar todos (${remainingToDownload.size})"
+                                    )
+                                }
+                            }
+                            if (state.downloadError != null) {
+                                Text(
+                                    text = "Falha no download: ${state.downloadError}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
                         }
@@ -399,7 +545,21 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
                     items(state.chapters) { chapter ->
-                        ChapterRow(chapter) {
+                        val key = downloadManager.chapterKey(work, chapter)
+                        val downloadState = when {
+                            chapter.id in state.noImageChapters -> ChapterDownloadUi.NoImages
+                            state.downloading[key] != null -> {
+                                val (done, total) = state.downloading[key]!!
+                                ChapterDownloadUi.Downloading(done, total)
+                            }
+                            key in state.downloadedKeys -> ChapterDownloadUi.Downloaded
+                            else -> ChapterDownloadUi.NotDownloaded
+                        }
+                        ChapterRow(
+                            chapter = chapter,
+                            downloadState = downloadState,
+                            onDownloadClick = { viewModel.downloadChapter(chapter) }
+                        ) {
                             WorkStore.currentChapter = chapter
                             navController.navigate(Routes.READER)
                         }
@@ -423,7 +583,12 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
 }
 
 @Composable
-private fun ChapterRow(chapter: Chapter, onClick: () -> Unit) {
+private fun ChapterRow(
+    chapter: Chapter,
+    downloadState: ChapterDownloadUi,
+    onDownloadClick: () -> Unit,
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -456,6 +621,56 @@ private fun ChapterRow(chapter: Chapter, onClick: () -> Unit) {
             if (date.isNotEmpty()) {
                 Text(
                     text = date,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        // Download offline: por baixar / a baixar com progresso / baixado / sem imagens.
+        when (downloadState) {
+            ChapterDownloadUi.NotDownloaded -> {
+                IconButton(onClick = onDownloadClick) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = "Baixar capítulo para ler offline",
+                        tint = Secondary
+                    )
+                }
+            }
+            is ChapterDownloadUi.Downloading -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = Secondary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${downloadState.done}/${downloadState.total}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            ChapterDownloadUi.Downloaded -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = "Baixado",
+                        tint = Accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Baixado",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Accent
+                    )
+                }
+            }
+            ChapterDownloadUi.NoImages -> {
+                Text(
+                    text = "Sem imagens",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

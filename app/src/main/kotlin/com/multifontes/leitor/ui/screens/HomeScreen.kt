@@ -230,7 +230,7 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
                                                 description = "",
                                                 genres = emptyList(),
                                                 status = "",
-                                                detailUrl = "",
+                                                detailUrl = hist.detailUrl,
                                                 extraInfo = ""
                                             )
                                         )
@@ -385,7 +385,7 @@ private fun AboutCard() {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Versão 1.1.0",
+                    text = "Versão 1.2.0",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -394,14 +394,18 @@ private fun AboutCard() {
     }
 }
 
-/** Card horizontal de "Continuar lendo": capa, capítulo e barra de progresso. */
+/** Card horizontal de "Continuar lendo": capa, capítulo/episódio e barra de progresso. */
 @Composable
 private fun ContinueCard(
     progress: ProgressEntity,
     history: HistoryEntity?,
     onClick: () -> Unit
 ) {
-    val fraction = if (progress.totalPages > 0) {
+    // Anime: o progresso é o episódio (chapterNumber) sobre o total de episódios.
+    val isAnime = progress.source == SourceId.ANIME.name
+    val fraction = if (isAnime) {
+        if (progress.totalPages > 0) progress.chapterNumber / progress.totalPages.toFloat() else 0f
+    } else if (progress.totalPages > 0) {
         (progress.pageIndex + 1).toFloat() / progress.totalPages.toFloat()
     } else 0f
     Card(
@@ -430,7 +434,15 @@ private fun ContinueCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Cap. ${progress.chapterNumber} — ${progress.chapterName}",
+                    text = if (isAnime) {
+                        if (progress.totalPages > 0) {
+                            "Episódio ${progress.chapterNumber.toInt()} de ${progress.totalPages}"
+                        } else {
+                            "Episódio ${progress.chapterNumber.toInt()}"
+                        }
+                    } else {
+                        "Cap. ${progress.chapterNumber} — ${progress.chapterName}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -445,7 +457,15 @@ private fun ContinueCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Página ${progress.pageIndex + 1} de ${progress.totalPages}",
+                    text = if (isAnime) {
+                        if (progress.totalPages > 0) {
+                            "EP ${progress.chapterNumber.toInt()} de ${progress.totalPages}"
+                        } else {
+                            "EP ${progress.chapterNumber.toInt()}"
+                        }
+                    } else {
+                        "Página ${progress.pageIndex + 1} de ${progress.totalPages}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -1,13 +1,20 @@
 package com.multifontes.leitor.ui.screens
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,11 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,20 +47,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.navigation.NavController
+import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.model.Episode
 import com.multifontes.leitor.ui.nav.WorkStore
 
-// Player de anime com WebView.
+// Player de anime com WebView + Arc Player (1.2.0).
 //
-// O vídeo toca DENTRO do WebView, na página do episódio (ex. Animes Online).
-// Nenhuma URL de vídeo é inventada e nenhum mp4 é extraído do embed.
+// Como o vídeo chega: o Animes Online guarda o embed em
+// meta_box.ero_embed — uma página do host anidrive.click/token/<token>.
+// Essa página NÃO é o ficheiro de vídeo, e o host não tem API pública
+// para resolver o token num link direto: o stream (.m3u8/.mp4) só aparece
+// em runtime, dentro do player do host. Por isso o app:
+//   1. abre a página do player do host (embedUrl) direto no WebView —
+//      sem passar pela página do episódio, que às vezes nem carrega;
+//      se falhar, volta para a página do episódio (pageUrl);
+//   2. observa as requisições do WebView (shouldInterceptRequest) e,
+//      quando aparece o stream de vídeo, mostra o botão
+//      "Assistir no Arc Player", que manda o link por ACTION_VIEW;
+//   3. sem stream detectado, o WebView continua como antes — nada de
+//      player falso: o botão só existe quando há link real.
 //
-// Limite conhecido: o player depende do embed do site. Se a Cloudflare
-// desafiar a requisição ou o embed mudar, o vídeo pode não tocar — nesse
-// caso a tela ainda mostra a página do episódio e o usuário pode tentar
-// recarregar ou abrir a página no navegador do celular.
-// A tela cheia usa um FrameLayout sobre a janela da Activity; ao sair do
-// vídeo em tela cheia (ou ao voltar), a view é removida e a tela volta.
+// O Arc Player (com.videoplayer.arcplayer) tem de estar instalado; sem
+// ele, o botão abre o seletor de players do sistema. O link pode ser
+// assinado e expirar — é capturado na hora, para o episódio aberto.
 
 /** User-Agent de celular para o site servir o player móvel. */
 private const val MOBILE_USER_AGENT =
@@ -59,7 +77,7 @@ private const val MOBILE_USER_AGENT =
         "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
 @Composable
-fun PlayerScreen(navController: NavController) {
+fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     val work = WorkStore.work
     val episode = WorkStore.currentEpisode
     val context = LocalContext.current
@@ -69,6 +87,21 @@ fun PlayerScreen(navController: NavController) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    // Link direto do vídeo capturado do player do host (null = ainda não detectado).
+    var streamUrl by remember { mutableStateOf<String?>(null) }
+    // true quando a página do player falhou e já voltámos para a página do episódio.
+    var triedFallback by remember { mutableStateOf(false) }
+
+    // Grava o episódio assistido (alimenta o tracker "Meus animes" da aba Anime).
+    LaunchedEffect(episode?.id) {
+        streamUrl = null
+        triedFallback = false
+        val ep = episode
+        val w = work
+        if (ep != null && w != null) {
+            runCatching { repository.saveEpisodeProgress(w, ep, WorkStore.episodes.size) }
+        }
+    }
 
     // Sair da tela cheia antes de voltar da tela (ou do WebView).
     fun exitFullscreen() {
@@ -148,10 +181,27 @@ fun PlayerScreen(navController: NavController) {
 
         // Aviso discreto sobre o player do site.
         Text(
-            text = "O vídeo roda no player do site — se pedir para abrir algo fora, volte.",
+            text = if (streamUrl != null) {
+                "Vídeo detectado — dá para assistir no Arc Player abaixo."
+            } else {
+                "O vídeo roda no player do site — se pedir para abrir algo fora, volte."
+            },
             color = Color.White.copy(alpha = 0.6f),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
+
+        // Botão do Arc Player: só aparece quando há um link real de vídeo capturado.
+        if (streamUrl != null) {
+            Button(
+                onClick = { openInArcPlayer(context, streamUrl!!) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Text(text = "Assistir no Arc Player", modifier = Modifier.padding(start = 8.dp))
+            }
+        }
 
         // WebView do episódio. Recriado quando o episódio muda (key).
         Box(modifier = Modifier.weight(1f)) {
@@ -172,6 +222,50 @@ fun PlayerScreen(navController: NavController) {
                                 ): Boolean {
                                     view.loadUrl(url)
                                     return true
+                                }
+
+                                // Captura o stream de vídeo: qualquer requisição
+                                // .m3u8/.mp4 feita pelo player do host é o link
+                                // direto do episódio. Roda fora da UI thread —
+                                // por isso o post para atualizar o estado.
+                                override fun shouldInterceptRequest(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): WebResourceResponse? {
+                                    val url = request.url.toString()
+                                    if (isStreamUrl(url)) {
+                                        view.post { if (streamUrl == null) streamUrl = url }
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+
+                                // Sonda barata: um <video> no documento principal
+                                // (o do iframe é cross-origin e não dá para ler).
+                                override fun onPageFinished(view: WebView, url: String) {
+                                    view.evaluateJavascript(
+                                        "(function(){var v=document.querySelector('video');" +
+                                            "return v?(v.currentSrc||v.src||''):''})()",
+                                    ) { result ->
+                                        val src = result?.trim('"').orEmpty()
+                                        if (isStreamUrl(src)) {
+                                            if (streamUrl == null) streamUrl = src
+                                        }
+                                    }
+                                }
+
+                                // Se a página do player do host falhar, volta
+                                // para a página do episódio (só uma vez).
+                                override fun onReceivedError(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                    error: android.webkit.WebResourceError,
+                                ) {
+                                    if (request.isForMainFrame && !triedFallback &&
+                                        episode.embedUrl != null
+                                    ) {
+                                        triedFallback = true
+                                        view.loadUrl(episode.pageUrl)
+                                    }
                                 }
                             }
                             // Suporte a vídeo em tela cheia.
@@ -203,8 +297,9 @@ fun PlayerScreen(navController: NavController) {
                                     exitFullscreen()
                                 }
                             }
-                            // Carrega a página do episódio (o player embed fica nela).
-                            loadUrl(episode.pageUrl)
+                            // Carrega a página do player do host quando há
+                            // embed; senão, a página do episódio como antes.
+                            loadUrl(episode.embedUrl ?: episode.pageUrl)
                         }
                     },
                     update = { view ->
@@ -268,3 +363,44 @@ private fun previousEpisode(current: Episode): Episode? =
 /** Próximo episódio na lista (por número), se existir. */
 private fun nextEpisode(current: Episode): Episode? =
     WorkStore.episodes.sortedBy { it.number }.firstOrNull { it.number > current.number }
+
+/** true quando a URL parece ser o ficheiro/playlist do vídeo (e não a página do player). */
+private fun isStreamUrl(url: String): Boolean {
+    if (url.isBlank()) return false
+    val lower = url.lowercase()
+    return lower.contains(".m3u8") || lower.contains(".mp4")
+}
+
+/**
+ * Abre o vídeo no Arc Player (com.videoplayer.arcplayer) por ACTION_VIEW.
+ * Sem o Arc instalado, tenta o seletor de players do sistema; sem player
+ * nenhum, avisa com Toast. Não inventa link: só recebe o capturado.
+ */
+private fun openInArcPlayer(context: Context, url: String) {
+    val uri = Uri.parse(url)
+    val arcIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "video/*")
+        setPackage("com.videoplayer.arcplayer")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(arcIntent)
+        return
+    } catch (_: ActivityNotFoundException) {
+        // Arc Player não instalado: deixa o sistema escolher outro player.
+    }
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(
+            context,
+            "Instale o Arc Player para assistir fora do app.",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+}

@@ -55,6 +55,8 @@ import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.multifontes.leitor.R
 import com.multifontes.leitor.data.api.Sources
+import com.multifontes.leitor.data.downloads.DownloadManager
+import com.multifontes.leitor.data.downloads.DownloadProvider
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.data.settings.ReadingDirection
 import com.multifontes.leitor.data.settings.ReadingLayout
@@ -99,6 +101,7 @@ data class ReaderStrings(
 internal class ReaderViewModel(
     private val repository: LibraryRepository,
     private val strings: ReaderStrings,
+    private val downloadManager: DownloadManager? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
@@ -134,13 +137,25 @@ internal class ReaderViewModel(
         viewModelScope.launch {
             _uiState.value = ReaderUiState.Loading
             try {
-                // Escolhe a fonte pelo chapter.source, conforme o contrato.
-                val source = when (newChapter.source) {
-                    SourceId.MANGAFLIX -> Sources.mangaFlix
-                    SourceId.MANHASTRO -> Sources.manhastro
-                    SourceId.ANIME -> error("Capítulos de anime não abrem no leitor de mangá.")
+                // Offline-first (1.2.0): capítulo baixado carrega do disco, sem rede.
+                // Sem download, vai à rede como antes.
+                val localPages = work?.let { w ->
+                    runCatching { downloadManager?.localPages(w, newChapter) }.getOrNull()
                 }
-                val pages = source.pages(newChapter)
+                val pages = if (!localPages.isNullOrEmpty()) {
+                    localPages
+                } else {
+                    // Escolhe a fonte pelo chapter.source, conforme o contrato.
+                    val source = when (newChapter.source) {
+                        SourceId.MANGAFLIX -> Sources.mangaFlix
+                        SourceId.MANHASTRO -> Sources.manhastro
+                        SourceId.VEGITOONS -> Sources.vegitoons
+                        SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia
+                        SourceId.MANGAFIRE -> Sources.mangaFire
+                        SourceId.ANIME -> error("Capítulos de anime não abrem no leitor de mangá.")
+                    }
+                    source.pages(newChapter)
+                }
                 if (pages.isEmpty()) {
                     _uiState.value = ReaderUiState.Error(strings.noPagesFound)
                     return@launch
@@ -220,11 +235,13 @@ fun ReaderScreen(
         loadErrorFormat = stringResource(R.string.reader_load_error),
     )
     // Factory simples porque o ViewModel precisa do repositório.
+    val context = LocalContext.current
+    val downloadManager = remember(context) { DownloadProvider.get(context) }
     val viewModel: ReaderViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return ReaderViewModel(repository, readerStrings) as T
+                return ReaderViewModel(repository, readerStrings, downloadManager) as T
             }
         },
     )
@@ -242,7 +259,6 @@ fun ReaderScreen(
     var barsVisible by remember { mutableStateOf(true) }
 
     // Manter a tela ligada enquanto lê, se a opção estiver ativa.
-    val context = LocalContext.current
     DisposableEffect(settings.keepScreenOn) {
         val window = (context as? Activity)?.window
         if (settings.keepScreenOn) {

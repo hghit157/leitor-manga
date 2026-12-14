@@ -54,6 +54,9 @@ enum class SearchFilter(val label: String) {
     ALL("Todas"),
     MANGAFLIX("MangaFlix"),
     MANHASTRO("Manhastro"),
+    VEGITOONS("Vegitoons"),
+    IMPERIO_BRITANNIA("Império"),
+    MANGAFIRE("MangaFire"),
     ANIME("Animes Online")
 }
 
@@ -93,6 +96,9 @@ class SearchViewModel : ViewModel() {
                     }
                     SearchFilter.MANGAFLIX -> found += Sources.mangaFlix.search(query, 1)
                     SearchFilter.MANHASTRO -> found += Sources.manhastro.search(query, 1)
+                    SearchFilter.VEGITOONS -> found += Sources.vegitoons.search(query, 1)
+                    SearchFilter.IMPERIO_BRITANNIA -> found += Sources.imperioBritannia.search(query, 1)
+                    SearchFilter.MANGAFIRE -> found += Sources.mangaFire.search(query, 1)
                     SearchFilter.ANIME -> found += Sources.anime.search(query, 1)
                 }
                 _state.update {

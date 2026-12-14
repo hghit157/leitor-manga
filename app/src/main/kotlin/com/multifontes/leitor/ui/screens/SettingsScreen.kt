@@ -11,13 +11,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.multifontes.leitor.data.downloads.DownloadProvider
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +37,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.multifontes.leitor.R
+import com.multifontes.leitor.data.CHANGELOG
+import com.multifontes.leitor.data.ChangelogEntry
 import com.multifontes.leitor.data.settings.Accent
 import com.multifontes.leitor.data.settings.AppLanguage
 import com.multifontes.leitor.data.settings.ReadingDirection
@@ -183,8 +197,125 @@ fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStor
             Text(text = stringResource(R.string.settings_backup_desc))
         }
 
+        // Downloads offline
+        DownloadsSection()
+
         // Fundo personalizado
         BackgroundSettingsSection()
+
+        // Novidades: o que mudou em cada versão.
+        SectionTitle("Novidades")
+        CHANGELOG.forEach { entry ->
+            ChangelogEntryView(entry)
+        }
+    }
+}
+
+/** Gestão dos downloads offline: espaço ocupado, apagar por obra e apagar todos. */
+@Composable
+private fun DownloadsSection() {
+    val context = LocalContext.current
+    val downloadManager = remember(context) { DownloadProvider.get(context) }
+    val scope = rememberCoroutineScope()
+    val downloads by downloadManager.downloads().collectAsState(initial = emptyList())
+    val totalSize by downloadManager.totalDownloadSize().collectAsState(initial = 0L)
+    val byWork = downloads.groupBy { it.workKey }
+
+    SectionTitle("Downloads")
+    if (downloads.isEmpty()) {
+        Text(
+            text = "Nenhum capítulo baixado para ler offline.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Text(
+            text = "${downloads.size} capítulo(s) baixado(s) • ${formatDownloadSize(totalSize)}",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        byWork.forEach { (workKey, chapters) ->
+            val size = chapters.sumOf { it.sizeBytes }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = chapters.first().workTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "${chapters.size} capítulo(s) • ${formatDownloadSize(size)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { scope.launch { downloadManager.deleteWorkDownloads(workKey) } }) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "Apagar downloads desta obra"
+                    )
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = { scope.launch { downloadManager.deleteAllDownloads() } },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        ) {
+            Text("Apagar todos os downloads")
+        }
+    }
+}
+
+/** "1,5 MB" / "340 KB" / "128 B". */
+private fun formatDownloadSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+/** Uma versão do registo de alterações, expansível; a versão mais recente começa aberta. */
+@Composable
+private fun ChangelogEntryView(entry: ChangelogEntry) {
+    var expanded by remember { mutableStateOf(entry == CHANGELOG.first()) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+            .padding(vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Versão ${entry.version}",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (expanded) "▾" else "▸",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (expanded) {
+            entry.points.forEach { point ->
+                Text(
+                    text = "• $point",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+                )
+            }
+            entry.note?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, top = 8.dp)
+                )
+            }
+        }
     }
 }
 
