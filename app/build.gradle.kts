@@ -14,8 +14,8 @@ android {
         applicationId = "com.multifontes.leitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.3.1"
     }
 
     // Assinatura FIXA de debug (ver README): a keystore está em
@@ -79,5 +79,11 @@ dependencies {
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
     ksp("androidx.room:room-compiler:2.7.1")
+    // Player próprio de anime (1.3.1): Media3 1.6.1 — versão confirmada
+    // no Google Maven (dl.google.com, 14/12/2026). ExoPlayer + HLS
+    // (.m3u8) + PlayerView com controlos. Todos os módulos na mesma versão.
+    implementation("androidx.media3:media3-exoplayer:1.6.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.6.1")
+    implementation("androidx.media3:media3-ui:1.6.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
