@@ -8,7 +8,7 @@
 > **Correção do build (14/12/2026, ~15:00 — SEM APK AINDA):** o log
 > do Actions (run 49362498102, lido ao vivo pelo navegador) mostra
 > exatamente 4 erros, todos em `LibraryScreen.kt`:
-`27:41 Unresolved reference 'stickyHeader'` (o import
+> `27:41 Unresolved reference 'stickyHeader'` (o import
 > `androidx.compose.foundation.lazy.stickyHeader` não resolve no
 > build do Actions) e `178:13`/`179:13`/`180:13` (`selectedGenre`,
 > `filtersExpanded`, `savePrefs` usados no `LaunchedEffect
