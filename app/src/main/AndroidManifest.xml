@@ -9,7 +9,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Leitor"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Leitor">
+        android:theme="@style/Theme.Leitor"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
