@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -172,14 +171,6 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // aplica-se por cima do estado restaurado e abre-se a secção de
     // filtros, para o filtro ativo ficar visível logo.
     val pendingGenre = WorkStore.pendingLibraryGenre
-    LaunchedEffect(pendingGenre) {
-        if (pendingGenre != null) {
-            WorkStore.pendingLibraryGenre = null
-            selectedGenre = pendingGenre
-            filtersExpanded = true
-            savePrefs()
-        }
-    }
 
     // Preferências da biblioteca (ordenação, filtro e grade/lista), sem nova dependência.
     val context = LocalContext.current
@@ -238,6 +229,18 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             .putString(KEY_GENRE, selectedGenre)
             .putBoolean(KEY_FILTERS_EXPANDED, filtersExpanded)
             .apply()
+    }
+
+    // Aplica o género pedido (ver comentário em pendingGenre): tem de
+    // ficar depois das declarações de selectedGenre, filtersExpanded
+    // e savePrefs() — uma declaração local tem de vir antes do uso.
+    LaunchedEffect(pendingGenre) {
+        if (pendingGenre != null) {
+            WorkStore.pendingLibraryGenre = null
+            selectedGenre = pendingGenre
+            filtersExpanded = true
+            savePrefs()
+        }
     }
 
     fun openWork(work: Work) {
@@ -512,7 +515,11 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                     }
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         historyGroups.forEach { (label, groupItems) ->
-                            stickyHeader {
+                            // Cabeçalho de dia normal (1.3.4, rev. build):
+                            // stickyHeader não resolveu no build do Actions,
+                            // por isso usa-se item — o agrupamento mantém-se,
+                            // só se perde o cabeçalho "fixo" ao rolar.
+                            item {
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.titleSmall,
