@@ -6,6 +6,7 @@ import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
 import com.multifontes.leitor.db.LibraryDao
 import com.multifontes.leitor.db.ProgressEntity
+import com.multifontes.leitor.db.toGenreString
 import com.multifontes.leitor.model.Chapter
 import com.multifontes.leitor.model.Episode
 import com.multifontes.leitor.model.Work
@@ -42,6 +43,7 @@ class LibraryRepository(private val dao: LibraryDao) {
                     title = work.title,
                     coverUrl = work.coverUrl,
                     totalChapters = work.totalChapters,
+                    genres = work.genres.toGenreString(),
                     addedAt = System.currentTimeMillis()
                 )
             )
@@ -50,13 +52,26 @@ class LibraryRepository(private val dao: LibraryDao) {
     }
 
     /**
-     * Atualiza o total de capítulos e a capa de um favorito (1.3.0): o total
-     * vem da lista buscada nos detalhes e a capa só é preenchida quando a
-     * guardada está vazia. Não faz nada quando a obra não é favorita.
+     * Atualiza o total de capítulos, a capa e os géneros de um favorito
+     * (1.3.0/1.3.3): o total vem da lista buscada nos detalhes, a capa só
+     * é preenchida quando a guardada está vazia e os géneros só são
+     * gravados quando a lista não está vazia. Não faz nada quando a obra
+     * não é favorita.
      */
-    suspend fun updateFavoriteDetails(workKey: String, totalChapters: Int, coverUrl: String?) {
+    suspend fun updateFavoriteDetails(
+        workKey: String,
+        totalChapters: Int,
+        coverUrl: String?,
+        genres: List<String> = emptyList()
+    ) {
         dao.updateFavoriteTotal(workKey, totalChapters)
         if (!coverUrl.isNullOrBlank()) dao.updateFavoriteCover(workKey, coverUrl)
+        if (genres.isNotEmpty()) dao.updateFavoriteGenres(workKey, genres.toGenreString())
+    }
+
+    /** Grava os géneros de um favorito; ignora listas vazias (ver DAO). */
+    suspend fun updateFavoriteGenres(workKey: String, genres: List<String>) {
+        if (genres.isNotEmpty()) dao.updateFavoriteGenres(workKey, genres.toGenreString())
     }
 
     /** Todo o progresso salvo, do mais recente ao mais antigo (só leitura). */
