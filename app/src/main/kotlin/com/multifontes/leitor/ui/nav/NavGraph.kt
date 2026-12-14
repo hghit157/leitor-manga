@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -16,18 +17,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import com.multifontes.leitor.R
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.data.settings.SettingsStore
 import com.multifontes.leitor.ui.screens.AnimeScreen
+import com.multifontes.leitor.ui.screens.BackupScreen
 import com.multifontes.leitor.ui.screens.DetailsScreen
 import com.multifontes.leitor.ui.screens.HomeScreen
 import com.multifontes.leitor.ui.screens.LibraryScreen
 import com.multifontes.leitor.ui.screens.PlayerScreen
 import com.multifontes.leitor.ui.screens.ReaderScreen
 import com.multifontes.leitor.ui.screens.SearchScreen
+import com.multifontes.leitor.ui.screens.SettingsScreen
 import com.multifontes.leitor.ui.theme.Primary
 import com.multifontes.leitor.ui.theme.Secondary
 import com.multifontes.leitor.ui.theme.Surface
@@ -41,15 +47,18 @@ object Routes {
     const val DETAILS = "details"
     const val READER = "reader"
     const val PLAYER = "player"
+    const val SETTINGS = "settings"
+    const val BACKUP = "backup"
 }
 
-private data class BottomItem(val route: String, val label: String, val icon: ImageVector)
+private data class BottomItem(val route: String, val labelRes: Int, val icon: ImageVector)
 
 private val bottomItems = listOf(
-    BottomItem(Routes.HOME, "Início", Icons.Filled.Home),
-    BottomItem(Routes.SEARCH, "Buscar", Icons.Filled.Search),
-    BottomItem(Routes.LIBRARY, "Biblioteca", Icons.Filled.Book),
-    BottomItem(Routes.ANIME, "Anime", Icons.Filled.PlayArrow)
+    BottomItem(Routes.HOME, R.string.nav_home, Icons.Filled.Home),
+    BottomItem(Routes.SEARCH, R.string.nav_search, Icons.Filled.Search),
+    BottomItem(Routes.LIBRARY, R.string.nav_library, Icons.Filled.Book),
+    BottomItem(Routes.ANIME, R.string.nav_anime, Icons.Filled.PlayArrow),
+    BottomItem(Routes.SETTINGS, R.string.nav_settings, Icons.Filled.Settings)
 )
 
 private val mainRoutes = bottomItems.map { it.route }.toSet()
@@ -59,7 +68,11 @@ private val mainRoutes = bottomItems.map { it.route }.toSet()
  * detalhes, leitor e player ocupam a tela toda, sem a barra inferior.
  */
 @Composable
-fun NavGraph(navController: NavHostController, repository: LibraryRepository) {
+fun NavGraph(
+    navController: NavHostController,
+    repository: LibraryRepository,
+    settingsStore: SettingsStore,
+) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val showBottomBar = currentRoute in mainRoutes
@@ -70,6 +83,7 @@ fun NavGraph(navController: NavHostController, repository: LibraryRepository) {
                 NavigationBar(containerColor = Surface) {
                     bottomItems.forEach { item ->
                         val selected = currentRoute == item.route
+                        val label = stringResource(item.labelRes)
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
@@ -80,8 +94,8 @@ fun NavGraph(navController: NavHostController, repository: LibraryRepository) {
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
-                            label = { Text(item.label) },
+                            icon = { Icon(item.icon, contentDescription = label) },
+                            label = { Text(label) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = Secondary,
                                 selectedTextColor = Secondary,
@@ -103,8 +117,24 @@ fun NavGraph(navController: NavHostController, repository: LibraryRepository) {
             composable(Routes.LIBRARY) { LibraryScreen(navController = navController, repository = repository) }
             composable(Routes.ANIME) { AnimeScreen(navController = navController) }
             composable(Routes.DETAILS) { DetailsScreen(navController = navController, repository = repository) }
-            composable(Routes.READER) { ReaderScreen(navController = navController, repository = repository) }
+            composable(Routes.READER) {
+                ReaderScreen(
+                    navController = navController,
+                    repository = repository,
+                    settingsStore = settingsStore,
+                )
+            }
             composable(Routes.PLAYER) { PlayerScreen(navController = navController) }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(navController = navController, settingsStore = settingsStore)
+            }
+            composable(Routes.BACKUP) {
+                BackupScreen(
+                    navController = navController,
+                    repository = repository,
+                    settingsStore = settingsStore,
+                )
+            }
         }
     }
 }
