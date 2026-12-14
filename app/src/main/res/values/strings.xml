@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navegação -->
+    <string name="nav_home">Início</string>
+    <string name="nav_search">Buscar</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_anime">Anime</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <!-- Comuns -->
+    <string name="action_back">Voltar</string>
+    <string name="action_retry">Tentar de novo</string>
+    <string name="action_close">Fechar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_save">Salvar</string>
+    <string name="loading">Carregando…</string>
+
+    <!-- Configurações -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_appearance">Aparência</string>
+    <string name="settings_theme">Tema</string>
+    <string name="settings_theme_system">Sistema</string>
+    <string name="settings_theme_dark">Escuro</string>
+    <string name="settings_theme_light">Claro</string>
+    <string name="settings_accent">Cor de destaque</string>
+    <string name="settings_accent_violet">Violeta</string>
+    <string name="settings_accent_pink">Rosa</string>
+    <string name="settings_accent_teal">Verde-água</string>
+    <string name="settings_accent_amber">Âmbar</string>
+    <string name="settings_language">Idioma</string>
+    <string name="settings_language_pt">Português</string>
+    <string name="settings_language_en">Inglês</string>
+    <string name="settings_language_note">O idioma muda após reiniciar o app.</string>
+    <string name="settings_reading">Leitura</string>
+    <string name="settings_reading_layout">Layout do leitor</string>
+    <string name="settings_reading_layout_vertical">Vertical (rolagem contínua)</string>
+    <string name="settings_reading_layout_paged">Paginado (uma página por vez)</string>
+    <string name="settings_reading_direction">Direção de leitura</string>
+    <string name="settings_reading_direction_ltr">Esquerda para direita</string>
+    <string name="settings_reading_direction_rtl">Direita para esquerda</string>
+    <string name="settings_keep_screen_on">Manter a tela ligada</string>
+    <string name="settings_keep_screen_on_desc">A tela não apaga enquanto você lê.</string>
+    <string name="settings_backup">Backup e restauração</string>
+    <string name="settings_backup_desc">Exporte sua biblioteca ou importe um backup do Komikku.</string>
+
+    <!-- Leitor -->
+    <string name="reader_title">Leitor</string>
+    <string name="reader_loading_chapter">Carregando capítulo…</string>
+    <string name="reader_no_chapter">Nenhum capítulo selecionado.</string>
+    <string name="reader_no_pages">Nenhuma página encontrada neste capítulo.</string>
+    <string name="reader_load_error">Não foi possível carregar o capítulo: %1$s</string>
+    <string name="reader_page_of">Página %1$d de %2$d</string>
+    <string name="reader_page_number">Página %1$d</string>
+    <string name="reader_prev_chapter">Capítulo anterior</string>
+    <string name="reader_next_chapter">Próximo capítulo</string>
+    <string name="reader_chapter_number">Capítulo %1$s</string>
+</resources>
