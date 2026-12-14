@@ -54,6 +54,7 @@ import com.multifontes.leitor.ui.theme.accentColors
 fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStore) {
     val settings by settingsStore.settings.collectAsState()
     val scrollState = rememberScrollState()
+    var showChangelog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -164,18 +165,6 @@ fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStor
         // Leitura
         SectionTitle(stringResource(R.string.settings_reading))
 
-        SectionLabel(stringResource(R.string.settings_reading_layout))
-        OptionRow(
-            label = stringResource(R.string.settings_reading_layout_vertical),
-            selected = settings.readingLayout == ReadingLayout.VERTICAL,
-            onClick = { settingsStore.setReadingLayout(ReadingLayout.VERTICAL) },
-        )
-        OptionRow(
-            label = stringResource(R.string.settings_reading_layout_paged),
-            selected = settings.readingLayout == ReadingLayout.PAGED,
-            onClick = { settingsStore.setReadingLayout(ReadingLayout.PAGED) },
-        )
-
         SectionLabel(stringResource(R.string.settings_reading_direction))
         OptionRow(
             label = stringResource(R.string.settings_reading_direction_ltr),
@@ -186,6 +175,18 @@ fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStor
             label = stringResource(R.string.settings_reading_direction_rtl),
             selected = settings.readingDirection == ReadingDirection.RTL,
             onClick = { settingsStore.setReadingDirection(ReadingDirection.RTL) },
+        )
+
+        SectionLabel(stringResource(R.string.settings_reading_layout))
+        OptionRow(
+            label = stringResource(R.string.settings_reading_layout_vertical),
+            selected = settings.readingLayout == ReadingLayout.VERTICAL,
+            onClick = { settingsStore.setReadingLayout(ReadingLayout.VERTICAL) },
+        )
+        OptionRow(
+            label = stringResource(R.string.settings_reading_layout_paged),
+            selected = settings.readingLayout == ReadingLayout.PAGED,
+            onClick = { settingsStore.setReadingLayout(ReadingLayout.PAGED) },
         )
 
         Row(
@@ -208,6 +209,12 @@ fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStor
             )
         }
 
+        // Downloads offline
+        DownloadsSection(settingsStore)
+
+        // Fundo personalizado
+        BackgroundSettingsSection()
+
         // Backup e restauração
         SectionTitle(stringResource(R.string.settings_backup))
         Row(
@@ -219,25 +226,66 @@ fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStor
         ) {
             Text(text = stringResource(R.string.settings_backup_desc))
         }
+        Text(
+            text = "Último backup: ${formatLastBackup(settings.lastBackupAtMillis)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
 
-        // Downloads offline
-        DownloadsSection()
+        // Sobre
+        SectionTitle("Sobre")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Versão")
+                Text(
+                    text = "Versão ${CHANGELOG.first().version}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showChangelog = !showChangelog }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Ver novidades")
+                Text(
+                    text = "Notas de atualização e changelog",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = if (showChangelog) "▾" else "▸",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-        // Fundo personalizado
-        BackgroundSettingsSection()
-
-        // Novidades: o que mudou em cada versão.
-        SectionTitle("Novidades")
-        CHANGELOG.forEach { entry ->
-            ChangelogEntryView(entry)
+        // Novidades: o que mudou em cada versão (só quando "Ver novidades" está aberto).
+        if (showChangelog) {
+            SectionTitle("Novidades")
+            CHANGELOG.forEach { entry ->
+                ChangelogEntryView(entry)
+            }
         }
     }
 }
 
-/** Gestão dos downloads offline: espaço ocupado, apagar por obra e apagar todos. */
+/** Gestão dos downloads offline: Wi-Fi, espaço ocupado, apagar por obra e apagar todos. */
 @Composable
-private fun DownloadsSection() {
+private fun DownloadsSection(settingsStore: SettingsStore) {
     val context = LocalContext.current
+    val settings by settingsStore.settings.collectAsState()
     val downloadManager = remember(context) { DownloadProvider.get(context) }
     val scope = rememberCoroutineScope()
     val downloads by downloadManager.downloads().collectAsState(initial = emptyList())
@@ -245,6 +293,14 @@ private fun DownloadsSection() {
     val byWork = downloads.groupBy { it.workKey }
 
     SectionTitle("Downloads")
+    // Só baixar em Wi-Fi (1.3.5): com isto ligado, o DownloadManager recusa
+    // downloads sem Wi-Fi — poupa os dados móveis.
+    SwitchRow(
+        title = "Baixar só no Wi-Fi",
+        desc = "Economiza dados móveis baixando apenas em Wi-Fi.",
+        checked = settings.wifiOnlyDownloads,
+        onCheckedChange = { settingsStore.setWifiOnlyDownloads(it) },
+    )
     // Espaço livre no aparelho (1.3.4, ideia do Komikku — "Dados e
     // armazenamento"): lê a partição de dados internos.
     val storageInfo = remember(context) {
@@ -261,6 +317,22 @@ private fun DownloadsSection() {
             modifier = Modifier.padding(bottom = 4.dp),
         )
     }
+    // Atualizar metadados automaticamente (1.3.5): capas e descrições
+    // atualizadas periodicamente — a ligação é feita na LibraryScreen.
+    SwitchRow(
+        title = "Atualizar metadados automaticamente",
+        desc = "Busca capas e descrições atualizadas periodicamente.",
+        checked = settings.autoUpdateMetadata,
+        onCheckedChange = { settingsStore.setAutoUpdateMetadata(it) },
+    )
+    // Buscar capítulos ao adicionar aos favoritos (1.3.5): procura novos
+    // capítulos ao adicionar à biblioteca — a ligação é feita na DetailsScreen.
+    SwitchRow(
+        title = "Buscar capítulos ao adicionar",
+        desc = "Procura novos capítulos ao adicionar à biblioteca.",
+        checked = settings.fetchDetailsOnFavorite,
+        onCheckedChange = { settingsStore.setFetchDetailsOnFavorite(it) },
+    )
     if (downloads.isEmpty()) {
         Text(
             text = "Nenhum capítulo baixado para ler offline.",
@@ -355,6 +427,46 @@ private fun ChangelogEntryView(entry: ChangelogEntry) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    desc: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title)
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+/** "Nunca" quando nunca houve backup; senão "há X min/horas/dias". */
+private fun formatLastBackup(millis: Long): String {
+    if (millis <= 0L) return "Nunca"
+    val minutes = (System.currentTimeMillis() - millis) / 60_000
+    return when {
+        minutes < 1 -> "agora mesmo"
+        minutes < 60 -> "há $minutes min"
+        minutes < 60 * 24 -> "há ${minutes / 60} h"
+        else -> "há ${minutes / (60 * 24)} dias"
     }
 }
 
