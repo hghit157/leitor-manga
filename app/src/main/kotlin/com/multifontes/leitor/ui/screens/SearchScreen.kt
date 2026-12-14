@@ -181,7 +181,8 @@ fun SearchScreen(navController: NavController) {
     var sort by remember { mutableStateOf(SearchSort.RELEVANCE) }
     var showFilters by remember { mutableStateOf(false) }
 
-    val historyStore = remember { SearchHistoryStore(LocalContext.current) }
+    val context = LocalContext.current
+    val historyStore = remember { SearchHistoryStore(context) }
     val history by historyStore.history.collectAsState()
 
     // Debounce simples: só busca 500ms depois da última tecla.
