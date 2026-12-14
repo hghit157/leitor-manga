@@ -45,6 +45,9 @@ class LibraryRepository(private val dao: LibraryDao) {
         }
     }
 
+    /** Todo o progresso salvo, do mais recente ao mais antigo (só leitura). */
+    fun progress(): Flow<List<ProgressEntity>> = dao.progress()
+
     /** Progresso mais recente, limitado a [limit] itens (padrão: 10). */
     fun recentProgress(limit: Int = 10): Flow<List<ProgressEntity>> =
         dao.progress().map { it.take(limit) }
