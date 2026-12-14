@@ -28,7 +28,7 @@ jobs:
           mv "$ANDROID_SDK_ROOT/cmdline-tools/tmp/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
           rmdir "$ANDROID_SDK_ROOT/cmdline-tools/tmp"
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       # Assinatura FIXA: sem isto cada build gerava um debug.keystore
       # novo no runner efêmero e a APK saía com certificado diferente —
