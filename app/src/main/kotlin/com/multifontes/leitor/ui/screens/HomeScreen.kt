@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,24 +25,37 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -58,8 +72,11 @@ import coil.compose.AsyncImage
 import com.multifontes.leitor.R
 import com.multifontes.leitor.data.api.Sources
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.db.DownloadedChapterEntity
+import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
 import com.multifontes.leitor.db.ProgressEntity
+import com.multifontes.leitor.db.genreList
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
@@ -76,6 +93,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import kotlin.math.roundToInt
 
 data class HomeUiState(
     val isLoading: Boolean = true,
@@ -84,8 +102,22 @@ data class HomeUiState(
     val latest: List<Work> = emptyList(),
     val continuing: List<ProgressEntity> = emptyList(),
     val historyByKey: Map<String, HistoryEntity> = emptyMap(),
+    /** Favoritos (para Recomendados e Estatísticas) e progresso completo (Estatísticas). */
+    val favorites: List<FavoriteEntity> = emptyList(),
+    val allProgress: List<ProgressEntity> = emptyList(),
+    val downloads: List<DownloadedChapterEntity> = emptyList(),
     val error: String? = null
 )
+
+/**
+ * true quando o progresso é de anime. Aceita ANIME e ANIMEFIRE (1.3.5).
+ */
+private fun isAnimeSource(source: String): Boolean =
+    SourceId.fromName(source) == SourceId.ANIME ||
+        SourceId.fromName(source) == SourceId.ANIMEFIRE
+
+/** Chave "filter" das preferências da Biblioteca — espelha a KEY_FILTER privada da LibraryScreen. */
+private const val LIBRARY_FILTER_KEY = "filter"
 
 class HomeViewModel(private val repository: LibraryRepository) : ViewModel() {
 
@@ -103,6 +135,21 @@ class HomeViewModel(private val repository: LibraryRepository) : ViewModel() {
         viewModelScope.launch {
             repository.history().collect { history ->
                 _state.update { it.copy(historyByKey = history.associateBy { h -> h.workKey }) }
+            }
+        }
+        viewModelScope.launch {
+            repository.favorites().collect { favorites ->
+                _state.update { it.copy(favorites = favorites) }
+            }
+        }
+        viewModelScope.launch {
+            repository.progress().collect { progress ->
+                _state.update { it.copy(allProgress = progress) }
+            }
+        }
+        viewModelScope.launch {
+            repository.downloads().collect { downloads ->
+                _state.update { it.copy(downloads = downloads) }
             }
         }
     }
@@ -149,12 +196,67 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
     }
     val viewModel: HomeViewModel = viewModel(factory = factory)
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    var showStats by remember { mutableStateOf(false) }
 
     fun openWork(work: Work) {
         WorkStore.work = work
         WorkStore.chapters = emptyList()
         WorkStore.episodes = emptyList()
         navController.navigate(Routes.DETAILS)
+    }
+
+    /**
+     * Abre a Biblioteca já com um filtro aplicado: a LibraryScreen lê as
+     * preferências "library_prefs" ao abrir (mesmo mecanismo que a
+     * DetailsScreen usa para o género pedido). filterName null = não mexe
+     * no filtro guardado.
+     */
+    fun openLibrary(filterName: String?, expandFilters: Boolean) {
+        val prefs = context.getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        if (filterName != null) editor.putString(LIBRARY_FILTER_KEY, filterName)
+        editor.putBoolean(KEY_FILTERS_EXPANDED, expandFilters)
+        editor.apply()
+        navController.navigate(Routes.LIBRARY)
+    }
+
+    // Recomendados: populares com géneros em comum com os favoritos; sem
+    // favoritos (ou sem géneros guardados), os populares da outra fonte
+    // (Manhastro). Sem selo de nota — o modelo Work não tem avaliação.
+    val recommended = remember(state.mangaFlixPopular, state.manhastroPopular, state.favorites) {
+        val allPopular = (state.mangaFlixPopular + state.manhastroPopular)
+            .distinctBy { w -> w.workKey() }
+        val favoriteKeys = state.favorites.map { it.workKey }.toSet()
+        val favoriteGenres = state.favorites.flatMap { it.genreList() }
+            .map { it.lowercase() }.toSet()
+        val byGenre = if (favoriteGenres.isNotEmpty()) {
+            allPopular.filter { work ->
+                work.workKey() !in favoriteKeys &&
+                    work.genres.any { genre -> genre.lowercase() in favoriteGenres }
+            }
+        } else {
+            emptyList()
+        }
+        if (byGenre.isNotEmpty()) {
+            byGenre.take(6)
+        } else {
+            state.manhastroPopular.filter { it.workKey() !in favoriteKeys }.take(6)
+        }
+    }
+    // Total de capítulos conhecido por obra (favoritos), para a barra de
+    // "Continuar lendo" ser capítulo/total em vez de página/capítulo.
+    val totalChaptersByKey = remember(state.favorites) {
+        state.favorites.associate { it.workKey to it.totalChapters }
+    }
+
+    if (showStats) {
+        StatsDialog(
+            favorites = state.favorites,
+            allProgress = state.allProgress,
+            downloads = state.downloads,
+            onDismiss = { showStats = false }
+        )
     }
 
     LazyColumn(
@@ -174,7 +276,7 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
                 )
                 Text(
                     text = buildAnnotatedString {
-                        append("Leitor")
+                        append("Otaku Life")
                         withStyle(SpanStyle(color = Secondary, fontWeight = FontWeight.ExtraBold)) {
                             append(".")
                         }
@@ -217,7 +319,11 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(state.continuing) { progress ->
-                                ContinueCard(progress, state.historyByKey[progress.workKey]) {
+                                ContinueCard(
+                                    progress = progress,
+                                    history = state.historyByKey[progress.workKey],
+                                    totalChapters = totalChaptersByKey[progress.workKey] ?: 0
+                                ) {
                                     // Abre os detalhes; de lá o botão "Continuar" retoma o capítulo.
                                     val hist = state.historyByKey[progress.workKey]
                                     if (hist != null) {
@@ -310,6 +416,22 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
 
+                // Atalhos rápidos: botões reais para a Biblioteca.
+                // Downloads abre-a com o filtro "Só baixados"; Categorias
+                // abre-a com a secção de filtros expandida; Histórico não
+                // tem deep-link (a aba é estado local da LibraryScreen),
+                // por isso abre a Biblioteca normal; Estatísticas abre o
+                // diálogo com as contagens reais do repositório.
+                item { SectionHeader(title = "Atalhos rápidos") }
+                item {
+                    QuickShortcuts(
+                        onDownloads = { openLibrary("DOWNLOADED", true) },
+                        onHistory = { navController.navigate(Routes.LIBRARY) },
+                        onCategories = { openLibrary(null, true) },
+                        onStats = { showStats = true }
+                    )
+                }
+
                 // Populares por fonte.
                 if (state.mangaFlixPopular.isNotEmpty()) {
                     item { SectionHeader(title = "Populares no MangaFlix") }
@@ -338,15 +460,37 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
 
-                // Lançamentos (misto das duas fontes).
+                // Atualizações: os itens de "Lançamentos" já carregados,
+                // com selo NOVO por cima da capa.
                 if (state.latest.isNotEmpty()) {
-                    item { SectionHeader(title = "Lançamentos") }
+                    item { SectionHeader(title = "Atualizações") }
                     item {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(state.latest) { work ->
+                                WorkCard(
+                                    work = work,
+                                    onClick = { openWork(work) },
+                                    modifier = Modifier.width(120.dp),
+                                    badgeText = "NOVO"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Recomendados: sem selo de nota/estrelas — não há dados
+                // de avaliação no modelo Work.
+                if (recommended.isNotEmpty()) {
+                    item { SectionHeader(title = "Recomendados para você") }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(recommended) { work ->
                                 WorkCard(work = work, onClick = { openWork(work) }, modifier = Modifier.width(120.dp))
                             }
                         }
@@ -380,12 +524,12 @@ private fun AboutCard() {
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "Leitor",
+                    text = "Otaku Life",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Versão 1.3.4",
+                    text = "Versão 1.3.5",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -394,20 +538,56 @@ private fun AboutCard() {
     }
 }
 
-/** Card horizontal de "Continuar lendo": capa, capítulo/episódio e barra de progresso. */
+/**
+ * Card horizontal de "Continuar lendo": capa, capítulo/episódio e barra
+ * de progresso capítulo/total (quando o total é conhecido; sem total,
+ * mostra só o capítulo atual, sem barra). Tempo restante estimado:
+ * páginas restantes × 20 s; para anime mostra o próximo episódio.
+ */
 @Composable
 private fun ContinueCard(
     progress: ProgressEntity,
     history: HistoryEntity?,
+    totalChapters: Int,
     onClick: () -> Unit
 ) {
-    // Anime: o progresso é o episódio (chapterNumber) sobre o total de episódios.
-    val isAnime = progress.source == SourceId.ANIME.name
-    val fraction = if (isAnime) {
-        if (progress.totalPages > 0) progress.chapterNumber / progress.totalPages.toFloat() else 0f
-    } else if (progress.totalPages > 0) {
-        (progress.pageIndex + 1).toFloat() / progress.totalPages.toFloat()
-    } else 0f
+    val isAnime = isAnimeSource(progress.source)
+    val chapterNumber = progress.chapterNumber
+    // Total conhecido: capítulos (mangá) ou episódios (anime, totalPages).
+    val totalKnown = if (isAnime) progress.totalPages else totalChapters
+    val fraction = if (totalKnown > 0) {
+        (chapterNumber / totalKnown.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    // Páginas restantes: o resto do capítulo atual + os capítulos que
+    // faltam, estimados com as páginas do capítulo atual (totalPages).
+    // 20 s por página; arredondado para minutos, mínimo 1.
+    val remainingText: String? = if (isAnime) {
+        null
+    } else if (totalChapters > 0 && progress.totalPages > 0) {
+        val pagesLeft = (totalChapters - chapterNumber) * progress.totalPages +
+            (progress.totalPages - progress.pageIndex - 1)
+        val minutes = ((pagesLeft * 20) / 60f).roundToInt().coerceAtLeast(1)
+        "~$minutes min restantes"
+    } else {
+        null
+    }
+    val bottomText = when {
+        isAnime -> {
+            if (progress.totalPages > 0 && chapterNumber >= progress.totalPages) {
+                "Concluído"
+            } else {
+                "Próximo: EP ${chapterNumber.toInt() + 1}"
+            }
+        }
+        totalKnown > 0 -> {
+            val percent = (fraction * 100).toInt()
+            val time = remainingText
+            if (time != null) "$percent% · $time" else "$percent%"
+        }
+        else -> null
+    }
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Surface),
@@ -436,42 +616,124 @@ private fun ContinueCard(
                 Text(
                     text = if (isAnime) {
                         if (progress.totalPages > 0) {
-                            "Episódio ${progress.chapterNumber.toInt()} de ${progress.totalPages}"
+                            "Episódio ${chapterNumber.toInt()} de ${progress.totalPages}"
                         } else {
-                            "Episódio ${progress.chapterNumber.toInt()}"
+                            "Episódio ${chapterNumber.toInt()}"
                         }
+                    } else if (totalChapters > 0) {
+                        "Cap. ${chapterNumber.toInt()} de $totalChapters — ${progress.chapterName}"
                     } else {
-                        "Cap. ${progress.chapterNumber} — ${progress.chapterName}"
+                        "Cap. ${chapterNumber.toInt()} — ${progress.chapterName}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { fraction },
-                    color = Primary,
-                    trackColor = SurfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (isAnime) {
-                        if (progress.totalPages > 0) {
-                            "EP ${progress.chapterNumber.toInt()} de ${progress.totalPages}"
-                        } else {
-                            "EP ${progress.chapterNumber.toInt()}"
-                        }
-                    } else {
-                        "Página ${progress.pageIndex + 1} de ${progress.totalPages}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (totalKnown > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        color = Primary,
+                        trackColor = SurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                val bottom = bottomText
+                if (bottom != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = bottom,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
+}
+
+/** Linha de atalhos rápidos (Downloads, Histórico, Categorias, Estatísticas). */
+@Composable
+private fun QuickShortcuts(
+    onDownloads: () -> Unit,
+    onHistory: () -> Unit,
+    onCategories: () -> Unit,
+    onStats: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        QuickShortcutButton(icon = Icons.Filled.Download, label = "Downloads", onClick = onDownloads)
+        QuickShortcutButton(icon = Icons.Filled.History, label = "Histórico", onClick = onHistory)
+        QuickShortcutButton(icon = Icons.Filled.GridView, label = "Categorias", onClick = onCategories)
+        QuickShortcutButton(icon = Icons.Filled.BarChart, label = "Estatísticas", onClick = onStats)
+    }
+}
+
+@Composable
+private fun QuickShortcutButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(4.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Primary)
+        ) {
+            Icon(icon, contentDescription = label, tint = Color.White)
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(text = label, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** true quando o favorito está concluído: último capítulo/episódio lido chegou ao total conhecido. */
+private fun isWorkCompleted(favorite: FavoriteEntity, progress: ProgressEntity?): Boolean {
+    val current = progress ?: return false
+    return if (isAnimeSource(favorite.source)) {
+        current.totalPages > 0 && current.chapterNumber >= current.totalPages
+    } else {
+        favorite.totalChapters > 0 && current.chapterNumber >= favorite.totalChapters
+    }
+}
+
+/** Diálogo de estatísticas com contagens reais do repositório. */
+@Composable
+private fun StatsDialog(
+    favorites: List<FavoriteEntity>,
+    allProgress: List<ProgressEntity>,
+    downloads: List<DownloadedChapterEntity>,
+    onDismiss: () -> Unit
+) {
+    val progressByKey = remember(allProgress) {
+        allProgress.associateBy { it.workKey }
+    }
+    val completed = favorites.count { favorite -> isWorkCompleted(favorite, progressByKey[favorite.workKey]) }
+    val reading = favorites.count { favorite -> progressByKey.containsKey(favorite.workKey) } - completed
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Fechar") }
+        },
+        title = { Text("Estatísticas") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Favoritos: ${favorites.size}")
+                Text("A ler: $reading")
+                Text("Concluídos: $completed")
+                Text("Capítulos baixados: ${downloads.size}")
+            }
+        }
+    )
 }
 
 /** Shimmer simples: blocos com cor pulsando enquanto carrega. */
