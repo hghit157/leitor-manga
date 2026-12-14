@@ -1,5 +1,6 @@
 package com.multifontes.leitor.data.repo
 
+import com.multifontes.leitor.db.CategoryEntity
 import com.multifontes.leitor.db.DownloadedChapterEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
@@ -164,6 +165,45 @@ class LibraryRepository(private val dao: LibraryDao) {
 
     /** Histórico de leitura, da obra lida mais recentemente à mais antiga. */
     fun history(): Flow<List<HistoryEntity>> = dao.history()
+
+    // ---------- Categorias próprias da Biblioteca (1.3.2) ----------
+
+    /** Todas as categorias criadas pelo usuário, por ordem alfabética. */
+    fun categories(): Flow<List<CategoryEntity>> = dao.categories()
+
+    /**
+     * Cria uma categoria com o nome dado (sem espaços nas pontas) e devolve
+     * o id; devolve -1 quando o nome está vazio ou já existe uma categoria
+     * com esse nome.
+     */
+    suspend fun createCategory(name: String): Long {
+        val clean = name.trim()
+        if (clean.isEmpty()) return -1
+        return dao.insertCategory(
+            CategoryEntity(name = clean, createdAt = System.currentTimeMillis())
+        )
+    }
+
+    /** Renomeia uma categoria; ignora nomes vazios. */
+    suspend fun renameCategory(id: Long, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        runCatching { dao.renameCategory(id, clean) }
+    }
+
+    /**
+     * Apaga uma categoria: primeiro tira a categoria das obras que a tinham
+     * (ficam em "Sem categoria") e só depois apaga a categoria. Nunca apaga obras.
+     */
+    suspend fun deleteCategory(id: Long) {
+        dao.clearCategoryFromFavorites(id)
+        dao.deleteCategoryRow(id)
+    }
+
+    /** Atribui (ou tira, com null) a categoria de um favorito. */
+    suspend fun setWorkCategory(workKey: String, categoryId: Long?) {
+        dao.setFavoriteCategory(workKey, categoryId)
+    }
 
     // ---------- Downloads offline (1.2.0) ----------
 
