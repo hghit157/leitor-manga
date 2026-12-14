@@ -162,7 +162,7 @@ private const val MOBILE_USER_AGENT =
  * URLs blob: nunca entram aqui (o regex só casa http(s)) — blob/MSE
  * não tem URL capturável, e é o player do site que toca nesses casos.
  */
-private const val STREAM_PROBE_JS = """
+private val STREAM_PROBE_JS = """
     (function(){var out=[];
     var push=function(u){if(u)out.push(u);};
     document.querySelectorAll('video,source').forEach(function(e){push(e.currentSrc);push(e.src);});
