@@ -16,15 +16,16 @@ projeto MultiFontes.
   todos") para o armazenamento interno do app e ler sem rede; o leitor
   carrega do disco quando há download. Gestão em Ajustes → Downloads
   (espaço ocupado, apagar por obra ou tudo).
-- **Anime** — Animes Online, só listagem + player embutido (WebView com a
-  página do player do host). O app deteta o stream do vídeo (.m3u8/.mp4)
-  e oferece abrir no Arc Player (ACTION_VIEW); sem link detetado, o
-  WebView continua como antes. Aba Anime com tracker "Meus animes"
-  (progresso de episódios com botões +/−), chips de tema e grade de
-  categorias.
+- **Anime** — Animes Online, só listagem + player próprio no app
+  (ExoPlayer/Media3): o app deteta o stream do vídeo (.m3u8/.mp4) e
+  toca dentro do app com play/pausa, seek e tela cheia; sem link
+  detetado, o player do site roda no WebView. Aba Anime com tracker
+  "Meus animes" (progresso de episódios com botões +/−), chips de tema
+  e grade de categorias.
 - **Biblioteca local** — favoritos, histórico e "Continuar lendo" (Room),
   com contagem de obras ("261 obras") e de capítulos por obra ("53
-  caps." no cartão, total e não lidos nos detalhes), ordenação (título,
+  caps." no cartão, total e não lidos nos detalhes), separação Mangás ×
+  Animes (chips Todas | Mangás | Animes), ordenação (título,
   recentes, mais lidos), filtro (todas, não lidas, em andamento, só
   baixados) e grade/lista. Secção "Novidades" nos Ajustes com o que
   mudou em cada versão.
@@ -85,11 +86,16 @@ antes do build.
   página do player direto no WebView; se o embed falhar (ex.: 404),
   cai sozinho para a página do episódio, e se essa também falhar mostra
   o erro com "Tentar de novo" e "Abrir no navegador". O app captura o
-  stream (.m3u8/.mp4) em runtime para abrir no Arc Player. O host não
-  tem API pública para resolver o token num link direto, por isso não há
-  link sem o player carregar: se o stream não for detetado, o botão do
-  Arc Player nem aparece. O link pode ser assinado e expirar — é
-  capturado na hora, por episódio.
+  stream (.m3u8/.mp4) em runtime e toca no player próprio
+  (ExoPlayer/Media3 1.6.1) dentro do app; se o player do app falhar,
+  volta ao player do site. O host não tem API pública para resolver o
+  token num link direto, por isso não há link sem o player carregar: se
+  o stream não for detetado, só o player do site aparece. O link pode
+  ser assinado e expirar — é capturado na hora, por episódio. O Arc
+  Player foi removido na 1.3.1 por decisão do usuário. O WebView tem
+  conteúdo misto e cookies de terceiros ligados, e o app permite
+  tráfego HTTP (`usesCleartextTraffic`), porque o stream do host pode
+  vir por HTTP.
 - Manhastro: capítulos de novel (`text: true`) não têm imagens.
 - Animes Online: dublados e legendados são entradas separadas no site.
 - Importação .tachibk: MangaFlix, Manhastro, Vegitoons, Império da

@@ -1,18 +1,30 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-> Estado em 14/12/2026 (~13:40): **1.3.0 PRONTA PARA PUBLICAR — código
-> completo local, compile-check da camada de dados limpo, A PUBLICAR.**
-> A 1.2.0 foi entregue ao usuário às ~08:56 de hoje
-> (`~/workspace/leitor-1.2.0.apk`, run 49290050680). A 1.3.0 corrige os
-> 3 bugs que ele achou no teste (player 404, "Nenhum capítulo
-> encontrado" em TODOS os favoritos do backup, capas em branco) e traz:
-> normalização dos ids de obra (importação + favoritos antigos),
-> GoldenManga implementada (site morto — erro claro, não lista vazia),
-> player com fallback + painel de erro, contagem de capítulos nos
-> cartões e nos detalhes (banco v4), importador com 499 obras. Falta:
-> subir a 1.3.0 ao repo pelo navegador do celular (lista COMPLETA de 23
-> ficheiros no passo a passo abaixo), esperar o Actions, baixar e
-> verificar a APK (`~/workspace/leitor-1.3.0.apk`).
+> Estado em 14/12/2026 (~10:25): **1.3.1 PRONTA PARA PUBLICAR — código
+> completo local, compile-check limpo (só cascata de classpath), A
+> PUBLICAR.** Correção somente, a pedido do usuário: player próprio
+> (ExoPlayer/Media3 1.6.1) no lugar do Arc Player (removido por
+> decisão dele) + separação Mangás × Animes na Biblioteca. A 1.3.0 foi
+> entregue ao usuário às ~10:00 de hoje (`~/workspace/leitor-1.3.0.apk`,
+> run 49302456990). Falta: subir a 1.3.1 ao repo pelo navegador do
+> celular (lista COMPLETA de 9 ficheiros no passo a passo abaixo),
+> esperar o Actions, baixar e verificar a APK
+> (`~/workspace/leitor-1.3.1.apk`).
+>
+> Diagnóstico do player (1.3.1, confirmado no código): o WebView não
+> tinha `mixedContentMode` (defeito bloqueia HTTP dentro de HTTPS em
+> silêncio), nem cookies de terceiros, nem `databaseEnabled`; o
+> `shouldOverrideUrlLoading` engolia todas as navegações. Hipótese não
+> testável da VM: Cloudflare a desafiar o WebView no anidrive/animesonline
+> (403 daqui). O ExoPlayer usa o stream capturado (.m3u8/.mp4) com o
+> mesmo User-Agent + Referer + cookies do WebView; se falhar, volta ao
+> player do site. `AndroidManifest.xml` ganhou
+> `usesCleartextTraffic="true"` (o stream pode vir por HTTP).
+> Media3 1.6.1 confirmada ao vivo no Google Maven. Compile-check:
+> 2.618 erros, todos em cascata (2.494 na 1.3.0), 0 de sintaxe, 0 em
+> símbolos Media3; gaps do stub: SettingsStore 120–121,
+> mixedContentMode, setAcceptThirdPartyCookies. Sem migração de banco
+> (continua v4): a separação usa o campo `source` que já existia.
 >
 > Tentativa de upload às 08:14 (sessão privada da manhã) FALHOU sem
 > enviar nada: o navegador dessa sessão estava em modo só de leitura,
@@ -553,6 +565,48 @@ Lições de build registradas nas seções abaixo.
   `Theme.Material3.DayNight.NoActionBar`).
 - O cache do Gradle no workflow está desativado (`cache-disabled: true`)
   — dois builds falharam na resolução do plugin KSP com cache ligado.
+
+## Passo a passo para publicar a 1.3.1
+
+1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
+   celular, logado, sem aprovações por arquivo — o mesmo caminho usado
+   na 1.0.0, na 1.1.0, na 1.2.0 e na 1.3.0. **Lista COMPLETA da 1.3.1
+   (9 ficheiros):**
+   `ui/screens/PlayerScreen.kt`, `ui/screens/LibraryScreen.kt`,
+   `ui/screens/DetailsScreen.kt`, `ui/screens/AnimeScreen.kt`,
+   `data/Changelog.kt`, `app/build.gradle.kts` (versionCode 5,
+   versionName "1.3.1" + dependências Media3 1.6.1),
+   `app/src/main/AndroidManifest.xml` (usaCleartextTraffic),
+   `README.md`, `STATUS.md`. Os `.kt` ficam em
+   `app/src/main/kotlin/com/multifontes/leitor/`; o Manifest fica em
+   `app/src/main/`; `build.gradle.kts` existe na raiz E em `app/` — são
+   ficheiros diferentes, subir cada um na sua pasta.
+   **NÃO subir** `res/drawable/*.webp` (capa e ícone novos do usuário
+   já estão certos no repo) nem `STATUS-1.2.0-fontes.md` /
+   `STATUS-1.2.0-player.md` (relatórios locais de pesquisa, ficam fora
+   do repo). Nada apagado, keystore e workflow intactos.
+2. Esperar o Actions ("Build APK") e baixar o artefacto
+   `leitor-debug-apk` (nightly.link:
+   `https://nightly.link/hghit157/leitor-manga/workflows/build-apk.yml/main/leitor-debug-apk.zip`).
+3. Verificar a APK antes de instalar: package
+   `com.multifontes.leitor`, versionName 1.3.1, versionCode 5,
+   assinatura com SHA-256 `B7731E47...F7484F` (a da keystore fixa — usar
+   androguard `APK.get_certificates_der_v2()`, nunca um parser v2
+   manual), tamanho plausível (~20–25 MB). Guardar em
+   `~/workspace/leitor-1.3.1.apk`.
+4. Instalar por cima da 1.3.0 (mesma assinatura, atualiza direto) e
+   testar: abrir um episódio de anime e ver se o vídeo toca no player
+   do app (controlos do ExoPlayer: play/pausa, seek, tela cheia); se o
+   stream não for capturado, o player do site no WebView tem de tocar;
+   abrir a Biblioteca e ver os chips Todas | Mangás | Animes por cima
+   de Favoritos/Histórico, a funcionar nas duas abas; confirmar que a
+   biblioteca (favoritos, progresso, histórico) sobreviveu à
+   atualização (sem migração — banco continua v4). Se o player falhar,
+   pedir ao usuário o que aparece na tela (mensagem de erro do player
+   do app vs erro do site) antes de mexer no código.
+5. Avisar o usuário com a APK e os passos de teste. O Arc Player já
+   não é usado nem mencionado (só fica o histórico no Changelog da
+   1.2.0/1.3.0).
 
 ## Passo a passo para publicar a 1.3.0
 
