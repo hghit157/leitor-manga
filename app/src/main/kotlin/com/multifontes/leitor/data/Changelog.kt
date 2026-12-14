@@ -19,6 +19,16 @@ data class ChangelogEntry(
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.3.2",
+        points = listOf(
+            "Player: o player do app agora deteta o stream de verdade (sondas no player do site); se o vídeo não for detetável, só aparece o player do site — sem tela preta nem opção quebrada; erro real visível quando falha",
+            "Imagem de fundo personalizada corrigida: aparece logo que é escolhida e continua lá depois de fechar e reabrir o app",
+            "Biblioteca: categorias próprias editáveis (criar, renomear e apagar), como no Komikku; segura o dedo numa obra para pôr numa categoria",
+            "Biblioteca: cada cartão mostra por cima da capa o capítulo em que paraste (\"Cap. 52\") ou o total de capítulos (\"352 caps\")",
+            "Biblioteca: o total de obras aparece sempre no cabeçalho (\"272 obras\") e a contagem aparece nos chips de Mangás/Animes e de categoria"
+        )
+    ),
+    ChangelogEntry(
         version = "1.3.1",
         points = listOf(
             "Player próprio no app (ExoPlayer/Media3): quando o vídeo é detetado, toca dentro do app com play/pausa, seek e tela cheia; Arc Player removido",
