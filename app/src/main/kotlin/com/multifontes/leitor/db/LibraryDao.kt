@@ -28,6 +28,14 @@ interface LibraryDao {
     @Query("DELETE FROM favorites WHERE workKey = :workKey")
     suspend fun deleteFavorite(workKey: String)
 
+    /** Total de capítulos de um favorito (1.3.0): só grava quando o total é conhecido. */
+    @Query("UPDATE favorites SET totalChapters = :total WHERE workKey = :workKey AND :total > 0")
+    suspend fun updateFavoriteTotal(workKey: String, total: Int)
+
+    /** Capa de um favorito (1.3.0): só preenche quando a guardada está vazia. */
+    @Query("UPDATE favorites SET coverUrl = :coverUrl WHERE workKey = :workKey AND coverUrl IS NULL")
+    suspend fun updateFavoriteCover(workKey: String, coverUrl: String)
+
     // ---------- Progresso de leitura ----------
 
     /** Todo o progresso salvo, do mais recente ao mais antigo. */

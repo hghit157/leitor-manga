@@ -13,6 +13,8 @@ data class FavoriteEntity(
     val source: String,
     val title: String,
     val coverUrl: String?,
+    /** Total de capítulos conhecido (0 = desconhecido). 1.3.0. */
+    val totalChapters: Int = 0,
     /** Momento em que a obra foi favoritada, em milissegundos desde a época Unix. */
     val addedAt: Long
 )

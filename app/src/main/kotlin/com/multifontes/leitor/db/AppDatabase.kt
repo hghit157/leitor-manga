@@ -6,7 +6,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Banco de dados local do app (Room), versão 3.
+ * Banco de dados local do app (Room), versão 4.
  * Tabelas: favorites, progress, history e downloads.
  *
  * v2 (1.2.0): history.detailUrl — a URL da página de detalhes, para o
@@ -14,6 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * perda de dados (a coluna nova nasce vazia para as linhas antigas).
  * v3 (1.2.0): tabela downloads — registo dos capítulos baixados para
  * leitura offline (as imagens ficam em files/downloads/...).
+ * v4 (1.3.0): favorites.totalChapters — total de capítulos conhecido, para
+ * os cartões da Biblioteca mostrarem "N caps.". Nasce 0 (desconhecido)
+ * para os favoritos antigos e é preenchido na importação do backup ou
+ * quando a obra é aberta nos detalhes.
  */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -41,9 +45,15 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE favorites ADD COLUMN totalChapters INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Database(
     entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class, DownloadedChapterEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
