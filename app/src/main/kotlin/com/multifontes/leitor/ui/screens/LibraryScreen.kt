@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -37,6 +38,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Tab
@@ -44,6 +46,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,16 +63,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.multifontes.leitor.data.api.Sources
+import com.multifontes.leitor.data.api.WorkIdNormalizer
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.db.CategoryEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
 import com.multifontes.leitor.db.ProgressEntity
+import com.multifontes.leitor.db.genreList
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
 import com.multifontes.leitor.ui.nav.WorkStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val LIBRARY_PREFS = "library_prefs"
@@ -78,6 +89,8 @@ private const val KEY_FILTER = "filter"
 private const val KEY_GRID = "grid"
 private const val KEY_KIND = "kind"
 private const val KEY_CATEGORY = "category"
+/** Género selecionado na grade "Categorias" (1.3.3); null = "Todos". */
+private const val KEY_GENRE = "genre"
 
 /** Filtro de categoria própria: todas as categorias. */
 private const val CATEGORY_ALL = -2L
@@ -122,6 +135,19 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val categories by repository.categories().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
 
+    // Preenchimento dos géneros em segundo plano (1.3.3): os favoritos
+    // importados do backup nascem sem géneros — o ViewModel busca os
+    // detalhes de alguns por sessão e a grade vai aparecendo sozinha.
+    val genreFactory = remember(repository) {
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                LibraryGenreViewModel(repository) as T
+        }
+    }
+    val genreViewModel: LibraryGenreViewModel = viewModel(factory = genreFactory)
+    LaunchedEffect(favorites) { genreViewModel.backfillGenres(favorites) }
+
     // Preferências da biblioteca (ordenação, filtro e grade/lista), sem nova dependência.
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE) }
@@ -152,6 +178,9 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     var categoryFilter by remember {
         mutableLongStateOf(prefs.getLong(KEY_CATEGORY, CATEGORY_ALL))
     }
+    // Género selecionado na grade "Categorias" (1.3.3): null = "Todos".
+    // Guardado nas preferências como os outros filtros da Biblioteca.
+    var selectedGenre by remember { mutableStateOf(prefs.getString(KEY_GENRE, null)) }
 
     // Diálogos de categorias (1.3.2): gerir (criar/renomear/apagar),
     // renomear, confirmar apagar e atribuir categoria a uma obra.
@@ -168,6 +197,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             .putBoolean(KEY_GRID, gridMode)
             .putString(KEY_KIND, kind.name)
             .putLong(KEY_CATEGORY, categoryFilter)
+            .putString(KEY_GENRE, selectedGenre)
             .apply()
     }
 
@@ -181,12 +211,22 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // Lista filtrada/ordenada da aba Favoritos, calculada uma vez e reaproveitada
     // pelo cabeçalho (contagem) e pela grade/lista. A separação Mangás/Animes
     // (kind) aplica-se primeiro e combina com o filtro, a ordenação, a
-    // categoria própria e a vista.
+    // categoria própria, o género e a vista.
     val kindFavorites = favorites.filterKind(kind)
     val visibleFavorites = kindFavorites
         .filterCategory(categoryFilter)
+        .filterGenre(selectedGenre)
         .filterFavorites(filter, progress, downloadedWorkKeys.toSet())
         .sortFavorites(sort, history, progress)
+    // Géneros reais dos favoritos do tipo selecionado (1.3.3), por
+    // frequência — igual à aba Anime: os chips e a grade usam só estes,
+    // por isso a grade não encolhe quando se escolhe um género.
+    val libraryGenres = remember(kindFavorites) {
+        kindFavorites.flatMap { it.genreList() }
+            .groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }
+            .take(12).map { it.key }
+    }
     // O Histórico respeita a mesma separação Mangás/Animes (1.3.1).
     val visibleHistory = history.filterHistoryKind(kind)
     // Contagens por tipo e por categoria, para os chips (1.3.2).
@@ -203,7 +243,8 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // onde o número só mudava com a seleção e passava despercebido. Com
     // algum filtro ativo, mostra também quantas obras estão a mostrar.
     val anyFilterActive = kind != LibraryKind.ALL ||
-        filter != LibraryFilter.ALL || categoryFilter != CATEGORY_ALL
+        filter != LibraryFilter.ALL || categoryFilter != CATEGORY_ALL ||
+        selectedGenre != null
     val countText = when (selectedTab) {
         0 -> if (anyFilterActive) {
             "${countLabel(favorites.size)} · ${visibleFavorites.size} a mostrar"
@@ -311,6 +352,72 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             Icon(Icons.Filled.Add, contentDescription = null)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Gerir")
+                        }
+                    }
+                    // Chips de tema e grade de categorias (1.3.3): espelho
+                    // da aba Anime — os 12 géneros mais frequentes dos
+                    // favoritos do tipo selecionado; a grade mostra os 9
+                    // primeiros, 3 por linha. Tocar num género filtra a
+                    // lista por baixo; tocar no género já selecionado
+                    // volta a "Todos". Combina com a categoria própria,
+                    // o filtro e a ordenação. Só aparece quando já há
+                    // géneros guardados (os favoritos importados do
+                    // backup ganham-nos aos poucos, em segundo plano).
+                    if (libraryGenres.isNotEmpty()) {
+                        SectionHeader(title = "Temas")
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item {
+                                FilterChip(
+                                    selected = selectedGenre == null,
+                                    onClick = { selectedGenre = null; savePrefs() },
+                                    label = { Text("Todos") }
+                                )
+                            }
+                            items(libraryGenres) { genre ->
+                                FilterChip(
+                                    selected = selectedGenre == genre,
+                                    onClick = {
+                                        selectedGenre =
+                                            if (selectedGenre == genre) null else genre
+                                        savePrefs()
+                                    },
+                                    label = { Text(genre) }
+                                )
+                            }
+                        }
+                        SectionHeader(title = "Categorias")
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            libraryGenres.take(9).chunked(3).forEach { row ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    row.forEach { genre ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                selectedGenre =
+                                                    if (selectedGenre == genre) null else genre
+                                                savePrefs()
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = genre,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    // Completa a linha quando não há 3 géneros.
+                                    repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                }
+                            }
                         }
                     }
                     LibraryControls(
@@ -683,6 +790,62 @@ private fun List<FavoriteEntity>.filterCategory(categoryFilter: Long): List<Favo
         CATEGORY_NONE -> filter { it.categoryId == null }
         else -> filter { it.categoryId == categoryFilter }
     }
+
+/** Filtro de género (1.3.3): combina com Mangás/Animes, a categoria própria e o filtro. */
+private fun List<FavoriteEntity>.filterGenre(genre: String?): List<FavoriteEntity> =
+    if (genre == null) this else filter { genre in it.genreList() }
+
+/**
+ * Preenchimento dos géneros dos favoritos em segundo plano (1.3.3).
+ *
+ * Porquê: o backup .tachibk não guarda géneros e os favoritos importados
+ * dele nascem com a coluna vazia — sem isto a grade "Categorias" ficaria
+ * vazia para quem importou a biblioteca. O ViewModel busca os detalhes
+ * (a mesma chamada da DetailsScreen, que já devolve os géneros reais da
+ * fonte) de até 50 favoritos de mangá sem géneros por sessão, um de cada
+ * vez e com uma pausa curta, e grava-os no banco — a grade vai crescendo
+ * sozinha a cada abertura da Biblioteca, sem apagar nada. Cada favorito
+ * só é buscado uma vez: depois de gravado, sai da lista de pendentes.
+ * Animes ficam fora (o details() de anime precisa do detailUrl, que o
+ * favorito não guarda) e GoldenManga também (site morto); os animes
+ * ganham géneros ao serem favoritados a partir das listas, que já os trazem.
+ */
+class LibraryGenreViewModel(private val repository: LibraryRepository) : ViewModel() {
+
+    private var backfillStarted = false
+
+    fun backfillGenres(favorites: List<FavoriteEntity>) {
+        if (backfillStarted) return
+        val pending = favorites.filter {
+            !it.isAnime() && it.genreList().isEmpty() &&
+                SourceId.fromName(it.source) != SourceId.GOLDENMANGA
+        }.take(50)
+        if (pending.isEmpty()) return
+        backfillStarted = true
+        viewModelScope.launch {
+            for (fav in pending) {
+                runCatching {
+                    val work = fav.toWork()
+                    val mangaSource = when (work.source) {
+                        SourceId.MANGAFLIX -> Sources.mangaFlix
+                        SourceId.MANHASTRO -> Sources.manhastro
+                        SourceId.VEGITOONS -> Sources.vegitoons
+                        SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia
+                        SourceId.MANGAFIRE -> Sources.mangaFire
+                        else -> null
+                    }
+                    val source = mangaSource ?: return@runCatching
+                    val apiWork = WorkIdNormalizer.normalizeWork(work)
+                    val (fullWork, _) = source.details(apiWork)
+                    if (fullWork.genres.isNotEmpty()) {
+                        repository.updateFavoriteGenres(fav.workKey, fullWork.genres)
+                    }
+                }
+                delay(300)
+            }
+        }
+    }
+}
 
 /** "Não lidas" = sem nenhum progresso salvo; "Em andamento" = já começou a ler; "Só baixados" = com capítulos guardados para ler offline. */
 private fun List<FavoriteEntity>.filterFavorites(

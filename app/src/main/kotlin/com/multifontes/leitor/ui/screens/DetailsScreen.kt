@@ -162,14 +162,17 @@ class DetailsViewModel(
                     _state.update { it.copy(isLoading = false, work = uiWork, chapters = chapters, chaptersError = null) }
                     // Total e capa para os cartões da Biblioteca (1.3.0):
                     // grava o total conhecido e preenche a capa quando a
-                    // guardada está vazia (ex.: as 11 do Império). O UPDATE
-                    // não faz nada quando a obra não é favorita.
+                    // guardada está vazia (ex.: as 11 do Império). Os
+                    // géneros (1.3.3) alimentam a grade "Categorias" da
+                    // Biblioteca. O UPDATE não faz nada quando a obra não
+                    // é favorita.
                     viewModelScope.launch {
                         runCatching {
                             repository.updateFavoriteDetails(
                                 workKey = work.workKey(),
                                 totalChapters = chapters.size,
-                                coverUrl = fullWork.coverUrl
+                                coverUrl = fullWork.coverUrl,
+                                genres = fullWork.genres
                             )
                         }
                     }
