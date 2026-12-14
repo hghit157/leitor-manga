@@ -385,7 +385,7 @@ private fun AboutCard() {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Versão 1.3.3",
+                    text = "Versão 1.3.4",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
