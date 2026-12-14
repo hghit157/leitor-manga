@@ -6,8 +6,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Banco de dados local do app (Room), versão 4.
- * Tabelas: favorites, progress, history e downloads.
+ * Banco de dados local do app (Room), versão 5.
+ * Tabelas: favorites, progress, history, downloads e categories.
  *
  * v2 (1.2.0): history.detailUrl — a URL da página de detalhes, para o
  * tracker de animes e o "Continuar lendo" reabrirem a obra. Migração sem
@@ -18,6 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * os cartões da Biblioteca mostrarem "N caps.". Nasce 0 (desconhecido)
  * para os favoritos antigos e é preenchido na importação do backup ou
  * quando a obra é aberta nos detalhes.
+ * v5 (1.3.2): tabela categories + favorites.categoryId — categorias próprias
+ * da Biblioteca (criar/renomear/apagar, como no Komikku). Os favoritos
+ * antigos nascem sem categoria (null); apagar uma categoria só limpa a
+ * ligação, nunca apaga obras.
  */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -51,9 +55,23 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `categories` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, " +
+                "`createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_name` ON `categories` (`name`)")
+        // Os favoritos antigos nascem sem categoria (null = "Sem categoria").
+        db.execSQL("ALTER TABLE favorites ADD COLUMN categoryId INTEGER")
+    }
+}
+
 @Database(
-    entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class, DownloadedChapterEntity::class],
-    version = 4,
+    entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class, DownloadedChapterEntity::class, CategoryEntity::class],
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

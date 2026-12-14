@@ -1,7 +1,24 @@
 package com.multifontes.leitor.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
+
+/**
+ * Categoria própria da Biblioteca, criada pelo usuário (1.3.2, como as
+ * categorias do Komikku). Uma obra tem no máximo uma categoria; sem
+ * categoria, o favorito fica em "Sem categoria" (categoryId null).
+ */
+@Entity(
+    tableName = "categories",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class CategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Momento da criação, em milissegundos desde a época Unix. */
+    val createdAt: Long
+)
 
 /**
  * Obra marcada como favorita pelo usuário.
@@ -15,6 +32,8 @@ data class FavoriteEntity(
     val coverUrl: String?,
     /** Total de capítulos conhecido (0 = desconhecido). 1.3.0. */
     val totalChapters: Int = 0,
+    /** Categoria própria da Biblioteca (1.3.2): id em `categories`, null = "Sem categoria". */
+    val categoryId: Long? = null,
     /** Momento em que a obra foi favoritada, em milissegundos desde a época Unix. */
     val addedAt: Long
 )

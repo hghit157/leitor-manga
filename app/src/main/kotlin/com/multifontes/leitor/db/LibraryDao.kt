@@ -36,6 +36,32 @@ interface LibraryDao {
     @Query("UPDATE favorites SET coverUrl = :coverUrl WHERE workKey = :workKey AND coverUrl IS NULL")
     suspend fun updateFavoriteCover(workKey: String, coverUrl: String)
 
+    // ---------- Categorias próprias da Biblioteca (1.3.2) ----------
+
+    /** Todas as categorias criadas pelo usuário, por ordem alfabética. */
+    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE ASC")
+    fun categories(): Flow<List<CategoryEntity>>
+
+    /** Cria uma categoria e devolve o id; -1 se já existir uma com esse nome. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertCategory(category: CategoryEntity): Long
+
+    /** Renomeia uma categoria (o nome é único; nomes repetidos falham). */
+    @Query("UPDATE categories SET name = :name WHERE id = :id")
+    suspend fun renameCategory(id: Long, name: String)
+
+    /** Apaga a categoria; as obras dela ficam em "Sem categoria" (ver deleteCategory). */
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun deleteCategoryRow(id: Long)
+
+    /** Tira a categoria das obras que a tinham, sem apagar nenhuma obra. */
+    @Query("UPDATE favorites SET categoryId = NULL WHERE categoryId = :id")
+    suspend fun clearCategoryFromFavorites(id: Long)
+
+    /** Atribui (ou tira, com null) a categoria de um favorito. */
+    @Query("UPDATE favorites SET categoryId = :categoryId WHERE workKey = :workKey")
+    suspend fun setFavoriteCategory(workKey: String, categoryId: Long?)
+
     // ---------- Progresso de leitura ----------
 
     /** Todo o progresso salvo, do mais recente ao mais antigo. */
