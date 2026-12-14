@@ -81,10 +81,17 @@ class ImperioBritanniaApi : MangaSource {
     }
 
     override suspend fun details(work: Work): Pair<Work, List<Chapter>> {
+        // Obras importadas do backup antigo guardam o slug no id
+        // ("/manga/<slug>/") e a API só aceita o id numérico — resolve o
+        // slug por busca de título (1º resultado). Obras com id numérico
+        // (busca, ou importação nova) não passam por aqui.
+        val numericId = work.id.toIntOrNull() ?: resolveIdByTitle(work.title)
+            ?: return work to emptyList()
         val obra = ApiClient.json.decodeFromString<ImperioDetalheResponseDto>(
-            getApiJson("/obras/${work.id}"),
+            getApiJson("/obras/$numericId"),
         ).obra ?: return work to emptyList()
         val fullWork = work.copy(
+            id = numericId.toString(),
             title = obra.displayName().ifBlank { work.title },
             coverUrl = coverUrl(obra.imagem ?: obra.coverImage) ?: work.coverUrl,
             description = obra.descricao.orEmpty(),
@@ -100,7 +107,9 @@ class ImperioBritanniaApi : MangaSource {
             Chapter(
                 // O número original como texto ("948.00") — pages() usa-o no caminho.
                 id = chapter.numero.ifBlank { chapter.id.toString() },
-                workId = work.id,
+                // O id numérico da API — o pages() usa-o no caminho
+                // (o id guardado pode ser o slug do backup).
+                workId = numericId.toString(),
                 source = SourceId.IMPERIO_BRITANNIA,
                 number = chapter.numero.toFloatOrNull() ?: 0f,
                 name = chapter.nome?.ifBlank { null } ?: "Capítulo ${chapter.numero}",
@@ -108,6 +117,16 @@ class ImperioBritanniaApi : MangaSource {
             )
         }.sortedBy { it.number }
         return fullWork to chapters
+    }
+
+    /** Primeiro id da busca por título, ou null quando não há resultado. */
+    private suspend fun resolveIdByTitle(title: String): Int? {
+        if (title.isBlank()) return null
+        val encoded = URLEncoder.encode(title, "UTF-8")
+        val result = ApiClient.json.decodeFromString<ImperioObrasResponseDto>(
+            getApiJson("/obras?pagina=1&limite=3&busca=$encoded"),
+        )
+        return result.obras.firstOrNull()?.id
     }
 
     override suspend fun pages(chapter: Chapter): List<String> {

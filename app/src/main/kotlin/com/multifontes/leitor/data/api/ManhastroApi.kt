@@ -57,11 +57,19 @@ class ManhastroApi : MangaSource {
     }
 
     override suspend fun details(work: Work): Pair<Work, List<Chapter>> {
+        // Obras importadas do backup antigo guardam o slug no id
+        // ("/lermanga/<slug>/") e a API só aceita o manga_id numérico —
+        // resolve o slug por busca de título (1º resultado). Obras com id
+        // numérico (busca, ou importação nova) não passam por aqui.
+        val numericId = work.id.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+            ?: resolveIdByTitle(work.title)?.toString()
+            ?: return work to emptyList()
         val details = ApiClient.json.decodeFromString<ManhastroCatalogResponseDto>(
-            ApiClient.getJson("$apiUrl/dados?manga_id=${work.id}&page=1&limit=1"),
+            ApiClient.getJson("$apiUrl/dados?manga_id=$numericId&page=1&limit=1"),
         ).data.firstOrNull()
         val fullWork = if (details != null) {
             work.copy(
+                id = numericId,
                 title = details.titulo_brasil?.ifBlank { null } ?: details.titulo,
                 coverUrl = coverUrl(details.imagem ?: details.capa),
                 description = details.descricao_brasil?.ifBlank { null } ?: details.descricao.orEmpty(),
@@ -70,14 +78,15 @@ class ManhastroApi : MangaSource {
                 extraInfo = details.qnt_capitulo?.let { "$it capítulos" } ?: "",
             )
         } else {
-            work
+            work.copy(id = numericId)
         }
         val chapters = ApiClient.json.decodeFromString<ManhastroChaptersResponseDto>(
-            ApiClient.getJson("$apiUrl/dados/${work.id}"),
+            ApiClient.getJson("$apiUrl/dados/$numericId"),
         ).data.map { chapter ->
             Chapter(
                 id = chapter.capitulo_id.toString(),
-                workId = work.id,
+                // O id numérico da API — o id guardado pode ser o slug do backup.
+                workId = numericId,
                 source = SourceId.MANHASTRO,
                 number = chapterNumberFrom(chapter.capitulo_nome),
                 name = chapter.capitulo_nome.ifBlank { "Capítulo" },
@@ -85,6 +94,16 @@ class ManhastroApi : MangaSource {
             )
         }.sortedBy { it.number }
         return fullWork to chapters
+    }
+
+    /** Primeiro manga_id da busca por título, ou null quando não há resultado. */
+    private suspend fun resolveIdByTitle(title: String): Int? {
+        if (title.isBlank()) return null
+        val encoded = URLEncoder.encode(title, "UTF-8")
+        val result = ApiClient.json.decodeFromString<ManhastroCatalogResponseDto>(
+            ApiClient.getJson("$apiUrl/dados?page=1&limit=5&nome=$encoded"),
+        )
+        return result.data.firstOrNull()?.manga_id
     }
 
     override suspend fun pages(chapter: Chapter): List<String> {

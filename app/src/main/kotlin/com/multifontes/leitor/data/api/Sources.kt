@@ -40,9 +40,10 @@ object Sources {
     val vegitoons: MangaSource = VegitoonsApi()
     val imperioBritannia: MangaSource = ImperioBritanniaApi()
     val mangaFire: MangaSource = MangaFireApi()
+    val goldenManga: MangaSource = GoldenMangaApi()
     val anime: AnimeSource = AnimesOnlineApi()
 
     /** Fontes de mangá/manhwa (para a busca em "Todas"). */
     val mangaSources: List<MangaSource> =
-        listOf(mangaFlix, manhastro, vegitoons, imperioBritannia, mangaFire)
+        listOf(mangaFlix, manhastro, vegitoons, imperioBritannia, mangaFire, goldenManga)
 }
