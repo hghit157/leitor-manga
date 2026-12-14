@@ -18,6 +18,13 @@ object WorkStore {
     var episodes: List<Episode> = emptyList()
     var currentChapter: Chapter? = null
     var currentEpisode: Episode? = null
+    /**
+     * Género pedido a partir dos detalhes (1.3.4): a DetailsScreen
+     * grava-o aqui (e nas preferências da Biblioteca) quando se toca
+     * num chip de género; a LibraryScreen aplica-o ao voltar e
+     * limpa-o. Null = nenhum pedido pendente.
+     */
+    var pendingLibraryGenre: String? = null
 
     fun clearCurrent() {
         currentChapter = null
