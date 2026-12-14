@@ -19,6 +19,13 @@ data class ChangelogEntry(
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.3.3",
+        points = listOf(
+            "Biblioteca: grade de géneros nos mangás (\"Temas\" e \"Categorias\"), igual à da aba Anime; tocar num género filtra os favoritos e tocar outra vez volta a \"Todos\"",
+            "Os géneros dos favoritos do backup vão sendo preenchidos sozinhos em segundo plano — a grade aparece aos poucos, sem apagar nada"
+        )
+    ),
+    ChangelogEntry(
         version = "1.3.2",
         points = listOf(
             "Player: o player do app agora deteta o stream de verdade (sondas no player do site); se o vídeo não for detetável, só aparece o player do site — sem tela preta nem opção quebrada; erro real visível quando falha",
