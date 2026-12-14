@@ -516,11 +516,12 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         }
                         Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     }
-                    if (state.episodesError != null) {
+                    val episodesError = state.episodesError
+                    if (episodesError != null) {
                         item {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
-                                    text = state.episodesError,
+                                    text = episodesError,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -631,11 +632,12 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         }
                         Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     }
-                    if (state.chaptersError != null) {
+                    val chaptersError = state.chaptersError
+                    if (chaptersError != null) {
                         item {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
-                                    text = state.chaptersError,
+                                    text = chaptersError,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
