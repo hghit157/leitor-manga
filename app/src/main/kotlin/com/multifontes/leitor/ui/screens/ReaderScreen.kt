@@ -1,5 +1,7 @@
 package com.multifontes.leitor.ui.screens
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -39,6 +43,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -47,8 +53,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
+import com.multifontes.leitor.R
 import com.multifontes.leitor.data.api.Sources
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.data.settings.ReadingDirection
+import com.multifontes.leitor.data.settings.ReadingLayout
+import com.multifontes.leitor.data.settings.SettingsStore
 import com.multifontes.leitor.model.Chapter
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
@@ -58,7 +68,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-// Leitor vertical de mangá/manhwa.
+// Leitor de mangá/manhwa: vertical (rolagem contínua) ou paginado (uma página
+// por vez, com HorizontalPager). A direção RTL inverte a ordem das páginas.
 //
 // Limites documentados:
 // - Zoom: por toque duplo (alterna 1x ↔ 2x) em cada página, em vez de pinça.
@@ -66,6 +77,8 @@ import kotlinx.coroutines.launch
 //   LazyColumn; o toque duplo é simples, previsível e não quebra a rolagem.
 //   O zoom é por página: ao trocar de página, a escala volta para 1x.
 // - O progresso é salvo a cada troca de página visível e ao sair da tela.
+// - A direção RTL só inverte a ordem das páginas no modo paginado; no modo
+//   vertical a leitura continua de cima para baixo.
 
 /** Estados possíveis da tela do leitor. */
 sealed interface ReaderUiState {
@@ -74,9 +87,18 @@ sealed interface ReaderUiState {
     data class Loaded(val pages: List<String>, val resumePage: Int) : ReaderUiState
 }
 
+/** Textos localizados usados pelo ViewModel (passados pela tela, que tem stringResource). */
+data class ReaderStrings(
+    val noChapterSelected: String,
+    val noPagesFound: String,
+    /** Formato com %1$s para a mensagem do erro. */
+    val loadErrorFormat: String,
+)
+
 /** ViewModel interno do leitor: carrega as páginas e cuida do progresso. */
 internal class ReaderViewModel(
     private val repository: LibraryRepository,
+    private val strings: ReaderStrings,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
@@ -98,7 +120,7 @@ internal class ReaderViewModel(
     /** Carrega o capítulo atual do WorkStore. */
     fun loadCurrentChapter() {
         val chapter = chapter ?: run {
-            _uiState.value = ReaderUiState.Error("Nenhum capítulo selecionado.")
+            _uiState.value = ReaderUiState.Error(strings.noChapterSelected)
             return
         }
         loadChapter(chapter)
@@ -120,7 +142,7 @@ internal class ReaderViewModel(
                 }
                 val pages = source.pages(newChapter)
                 if (pages.isEmpty()) {
-                    _uiState.value = ReaderUiState.Error("Nenhuma página encontrada neste capítulo.")
+                    _uiState.value = ReaderUiState.Error(strings.noPagesFound)
                     return@launch
                 }
                 // Retoma de onde parou, se houver progresso salvo.
@@ -133,7 +155,7 @@ internal class ReaderViewModel(
                 _uiState.value = ReaderUiState.Loaded(pages, resumePage)
             } catch (e: Exception) {
                 _uiState.value = ReaderUiState.Error(
-                    "Não foi possível carregar o capítulo: ${e.message ?: "erro desconhecido"}",
+                    strings.loadErrorFormat.format(e.message ?: "erro desconhecido"),
                 )
             }
         }
@@ -175,23 +197,61 @@ internal class ReaderViewModel(
     }
 }
 
+/**
+ * Converte índice real da página para o índice exibido no pager.
+ * Com RTL, a primeira página exibida é a última do capítulo (e vice-versa).
+ */
+private fun realToDisplay(realIndex: Int, totalPages: Int, rtl: Boolean): Int =
+    if (rtl) (totalPages - 1 - realIndex).coerceIn(0, totalPages - 1) else realIndex
+
+/** Inverso de [realToDisplay]: a conversão é a mesma nos dois sentidos. */
+private fun displayToReal(displayIndex: Int, totalPages: Int, rtl: Boolean): Int =
+    realToDisplay(displayIndex, totalPages, rtl)
+
 @Composable
-fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
+fun ReaderScreen(
+    navController: NavController,
+    repository: LibraryRepository,
+    settingsStore: SettingsStore,
+) {
+    val readerStrings = ReaderStrings(
+        noChapterSelected = stringResource(R.string.reader_no_chapter),
+        noPagesFound = stringResource(R.string.reader_no_pages),
+        loadErrorFormat = stringResource(R.string.reader_load_error),
+    )
     // Factory simples porque o ViewModel precisa do repositório.
     val viewModel: ReaderViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return ReaderViewModel(repository) as T
+                return ReaderViewModel(repository, readerStrings) as T
             }
         },
     )
     val uiState by viewModel.uiState.collectAsState()
     val currentPage by viewModel.currentPage.collectAsState()
+    val settings by settingsStore.settings.collectAsState()
+    val isPaged = settings.readingLayout == ReadingLayout.PAGED
+    val isRtl = settings.readingDirection == ReadingDirection.RTL
     val listState = rememberLazyListState()
+    val pagerState = rememberPagerState(
+        pageCount = { (uiState as? ReaderUiState.Loaded)?.pages?.size ?: 0 },
+    )
 
     // Mostra/esconde as barras superior e inferior com um toque na tela.
     var barsVisible by remember { mutableStateOf(true) }
+
+    // Manter a tela ligada enquanto lê, se a opção estiver ativa.
+    val context = LocalContext.current
+    DisposableEffect(settings.keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (settings.keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     // Ao sair da tela, salva a última página lida.
     DisposableEffect(Unit) {
@@ -203,20 +263,61 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
         }
     }
 
-    // Quando as páginas carregam, rola até a página salva.
-    LaunchedEffect(uiState) {
+    // Quando as páginas carregam, vai até a página salva.
+    LaunchedEffect(uiState, isPaged, isRtl) {
         val state = uiState
         if (state is ReaderUiState.Loaded && state.resumePage > 0) {
-            listState.scrollToItem(state.resumePage)
+            if (isPaged) {
+                pagerState.scrollToPage(realToDisplay(state.resumePage, state.pages.size, isRtl))
+            } else {
+                listState.scrollToItem(state.resumePage)
+            }
         }
     }
 
-    // Observa a página visível e avisa o ViewModel (que salva o progresso).
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+    // Observa a página visível no modo vertical e avisa o ViewModel.
+    if (!isPaged) {
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+                val state = viewModel.uiState.value
+                if (state is ReaderUiState.Loaded && state.pages.isNotEmpty()) {
+                    viewModel.onPageVisible(index.coerceIn(0, state.pages.size - 1), state.pages.size)
+                }
+            }
+        }
+    }
+
+    // Observa a página visível no modo paginado e avisa o ViewModel.
+    if (isPaged) {
+        LaunchedEffect(pagerState) {
+            snapshotFlow { pagerState.currentPage }.collect { displayIndex ->
+                val state = viewModel.uiState.value
+                if (state is ReaderUiState.Loaded && state.pages.isNotEmpty()) {
+                    viewModel.onPageVisible(
+                        displayToReal(displayIndex, state.pages.size, isRtl),
+                        state.pages.size,
+                    )
+                }
+            }
+        }
+    }
+
+    // Rola até a página escolhida no slider.
+    if (!isPaged) {
+        LaunchedEffect(currentPage) {
+            if (listState.firstVisibleItemIndex != currentPage) {
+                listState.scrollToItem(currentPage)
+            }
+        }
+    }
+    if (isPaged) {
+        LaunchedEffect(currentPage) {
             val state = viewModel.uiState.value
-            if (state is ReaderUiState.Loaded && state.pages.isNotEmpty()) {
-                viewModel.onPageVisible(index.coerceIn(0, state.pages.size - 1), state.pages.size)
+            if (state is ReaderUiState.Loaded) {
+                val display = realToDisplay(currentPage, state.pages.size, isRtl)
+                if (pagerState.currentPage != display) {
+                    pagerState.scrollToPage(display)
+                }
             }
         }
     }
@@ -235,7 +336,7 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                 ) {
                     CircularProgressIndicator(color = Color.White)
                     Text(
-                        text = "Carregando capítulo...",
+                        text = stringResource(R.string.reader_loading_chapter),
                         color = Color.White,
                         modifier = Modifier.padding(top = 16.dp),
                     )
@@ -255,13 +356,13 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                         onClick = { viewModel.loadCurrentChapter() },
                         modifier = Modifier.padding(top = 16.dp),
                     ) {
-                        Text(text = "Tentar de novo")
+                        Text(text = stringResource(R.string.action_retry))
                     }
                     Button(
                         onClick = { navController.popBackStack() },
                         modifier = Modifier.padding(top = 8.dp),
                     ) {
-                        Text(text = "Voltar")
+                        Text(text = stringResource(R.string.action_back))
                     }
                 }
             }
@@ -270,33 +371,30 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                 val pages = state.pages
                 val totalPages = pages.size
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    itemsIndexed(pages, key = { _, url -> url }) { index, pageUrl ->
-                        // Zoom por página: toque duplo alterna 1x ↔ 2x.
-                        // O estado vive dentro do item, então some ao trocar de página.
-                        var scale by remember { mutableFloatStateOf(1f) }
-                        AsyncImage(
-                            model = pageUrl,
-                            contentDescription = "Página ${index + 1}",
-                            contentScale = ContentScale.FillWidth,
-                            placeholder = ColorPainter(Color(0xFF1A1A1A)),
-                            error = ColorPainter(Color(0xFF1A1A1A)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
-                                }
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onTap = { barsVisible = !barsVisible },
-                                        onDoubleTap = { scale = if (scale == 1f) 2f else 1f },
-                                    )
-                                },
+                if (isPaged) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) { displayIndex ->
+                        val realIndex = displayToReal(displayIndex, totalPages, isRtl)
+                        PageImage(
+                            pageUrl = pages[realIndex],
+                            pageNumber = realIndex + 1,
+                            onTap = { barsVisible = !barsVisible },
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        itemsIndexed(pages, key = { _, url -> url }) { index, pageUrl ->
+                            PageImage(
+                                pageUrl = pageUrl,
+                                pageNumber = index + 1,
+                                onTap = { barsVisible = !barsVisible },
+                            )
+                        }
                     }
                 }
 
@@ -313,7 +411,7 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                         IconButton(onClick = { navController.popBackStack() }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Voltar",
+                                contentDescription = stringResource(R.string.action_back),
                                 tint = Color.White,
                             )
                         }
@@ -325,7 +423,7 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = "${currentPage + 1}/$totalPages",
+                            text = stringResource(R.string.reader_page_of, currentPage + 1, totalPages),
                             color = Color.White,
                             modifier = Modifier.padding(end = 12.dp),
                         )
@@ -349,7 +447,7 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                             },
                             onValueChangeFinished = {
                                 // O scroll real acontece aqui, fora do arraste.
-                                // (Feito via LaunchedEffect abaixo pelo currentPage.)
+                                // (Feito via LaunchedEffect acima pelo currentPage.)
                             },
                             valueRange = 0f..(totalPages - 1).coerceAtLeast(0).toFloat(),
                         )
@@ -366,12 +464,12 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ChevronLeft,
-                                    contentDescription = "Capítulo anterior",
+                                    contentDescription = stringResource(R.string.reader_prev_chapter),
                                     tint = Color.White,
                                 )
                             }
                             Text(
-                                text = "Página ${currentPage + 1} de $totalPages",
+                                text = stringResource(R.string.reader_page_of, currentPage + 1, totalPages),
                                 color = Color.White,
                             )
                             IconButton(
@@ -380,7 +478,7 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = "Próximo capítulo",
+                                    contentDescription = stringResource(R.string.reader_next_chapter),
                                     tint = Color.White,
                                 )
                             }
@@ -389,7 +487,7 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                 } else {
                     // Indicador flutuante quando as barras estão escondidas.
                     Text(
-                        text = "Página ${currentPage + 1} de $totalPages",
+                        text = stringResource(R.string.reader_page_of, currentPage + 1, totalPages),
                         color = Color.White,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -398,21 +496,43 @@ fun ReaderScreen(navController: NavController, repository: LibraryRepository) {
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
-
-                // Rola até a página escolhida no slider.
-                LaunchedEffect(currentPage) {
-                    if (listState.firstVisibleItemIndex != currentPage) {
-                        listState.scrollToItem(currentPage)
-                    }
-                }
             }
         }
     }
 }
 
+/** Uma página do capítulo, com zoom por toque duplo e toque simples para as barras. */
+@Composable
+private fun PageImage(pageUrl: String, pageNumber: Int, onTap: () -> Unit) {
+    // Zoom por página: toque duplo alterna 1x ↔ 2x.
+    // O estado vive dentro do item, então some ao trocar de página.
+    var scale by remember { mutableFloatStateOf(1f) }
+    AsyncImage(
+        model = pageUrl,
+        contentDescription = stringResource(R.string.reader_page_number, pageNumber),
+        contentScale = ContentScale.FillWidth,
+        placeholder = ColorPainter(Color(0xFF1A1A1A)),
+        error = ColorPainter(Color(0xFF1A1A1A)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { scale = if (scale == 1f) 2f else 1f },
+                )
+            },
+    )
+}
+
 /** Título exibido na barra superior: "Capítulo N — nome" ou só o nome/número. */
+@Composable
 private fun chapterTitle(chapter: Chapter?): String {
-    if (chapter == null) return "Leitor"
+    if (chapter == null) return stringResource(R.string.reader_title)
     val name = chapter.name.takeIf { it.isNotBlank() }
-    return if (name != null) "Capítulo ${chapter.number} — $name" else "Capítulo ${chapter.number}"
+    val chapterLabel = stringResource(R.string.reader_chapter_number, chapter.number.toString())
+    return if (name != null) "$chapterLabel — $name" else chapterLabel
 }

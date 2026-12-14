@@ -366,11 +366,27 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 } else {
                     item {
-                        Text(
-                            text = "Capítulos",
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
+                        val progress = state.progress
+                        val unreadCount = if (state.isLoading || state.chapters.isEmpty()) {
+                            null
+                        } else if (progress == null) {
+                            state.chapters.size
+                        } else {
+                            state.chapters.count { it.number > progress.chapterNumber }
+                        }
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(
+                                text = "Capítulos",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            if (unreadCount != null) {
+                                Text(
+                                    text = if (unreadCount == 0) "Em dia" else "$unreadCount capítulos não lidos",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                     if (state.isLoading) {
                         item {

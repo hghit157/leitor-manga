@@ -1,5 +1,6 @@
 package com.multifontes.leitor.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,21 +19,33 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
@@ -40,16 +53,62 @@ import coil.compose.AsyncImage
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
+import com.multifontes.leitor.db.ProgressEntity
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
 import com.multifontes.leitor.ui.nav.WorkStore
+
+private const val LIBRARY_PREFS = "library_prefs"
+private const val KEY_SORT = "sort"
+private const val KEY_FILTER = "filter"
+private const val KEY_GRID = "grid"
+
+/** Ordenação da biblioteca. */
+private enum class LibrarySort(val label: String) {
+    TITLE("Título A-Z"),
+    RECENT("Recentes"),
+    MOST_READ("Mais lidos")
+}
+
+/** Filtro da biblioteca. A biblioteca já são os favoritos, por isso não há filtro "Favoritas". */
+private enum class LibraryFilter(val label: String) {
+    ALL("Todas"),
+    UNREAD("Não lidas"),
+    IN_PROGRESS("Em andamento")
+}
 
 @Composable
 fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val favorites by repository.favorites().collectAsState(initial = emptyList())
     val history by repository.history().collectAsState(initial = emptyList())
+    val progress by repository.progress().collectAsState(initial = emptyList())
+
+    // Preferências da biblioteca (ordenação, filtro e grade/lista), sem nova dependência.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE) }
+    var sort by remember {
+        mutableStateOf(
+            runCatching { LibrarySort.valueOf(prefs.getString(KEY_SORT, null) ?: "") }
+                .getOrDefault(LibrarySort.RECENT)
+        )
+    }
+    var filter by remember {
+        mutableStateOf(
+            runCatching { LibraryFilter.valueOf(prefs.getString(KEY_FILTER, null) ?: "") }
+                .getOrDefault(LibraryFilter.ALL)
+        )
+    }
+    var gridMode by remember { mutableStateOf(prefs.getBoolean(KEY_GRID, true)) }
+
+    fun savePrefs() {
+        prefs.edit()
+            .putString(KEY_SORT, sort.name)
+            .putString(KEY_FILTER, filter.name)
+            .putBoolean(KEY_GRID, gridMode)
+            .apply()
+    }
 
     fun openWork(work: Work) {
         WorkStore.work = work
@@ -89,18 +148,53 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         )
                     }
                 } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(favorites) { fav ->
-                            WorkCard(
-                                work = fav.toWork(),
-                                onClick = { openWork(fav.toWork()) }
+                    val visible = favorites
+                        .filterFavorites(filter, progress)
+                        .sortFavorites(sort, history, progress)
+                    LibraryControls(
+                        sort = sort,
+                        onSortChange = { sort = it; savePrefs() },
+                        filter = filter,
+                        onFilterChange = { filter = it; savePrefs() },
+                        gridMode = gridMode,
+                        onGridModeChange = { gridMode = it; savePrefs() }
+                    )
+                    if (visible.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Nada com esse filtro",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(32.dp)
                             )
+                        }
+                    } else if (gridMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(visible, key = { it.workKey }) { fav ->
+                                WorkCard(
+                                    work = fav.toWork(),
+                                    onClick = { openWork(fav.toWork()) }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(visible, key = { it.workKey }) { fav ->
+                                WorkCard(
+                                    work = fav.toWork(),
+                                    onClick = { openWork(fav.toWork()) }
+                                )
+                            }
                         }
                     }
                 }
@@ -125,6 +219,107 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                 }
             }
         }
+    }
+}
+
+/** Barra de ordenação, filtro e alternância grade/lista da aba Favoritos. */
+@Composable
+private fun LibraryControls(
+    sort: LibrarySort,
+    onSortChange: (LibrarySort) -> Unit,
+    filter: LibraryFilter,
+    onFilterChange: (LibraryFilter) -> Unit,
+    gridMode: Boolean,
+    onGridModeChange: (Boolean) -> Unit
+) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                TextButton(onClick = { sortMenuExpanded = true }) {
+                    Icon(Icons.Filled.Sort, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(sort.label)
+                }
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false }
+                ) {
+                    LibrarySort.values().forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                onSortChange(option)
+                                sortMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(onClick = { onGridModeChange(!gridMode) }) {
+                Icon(
+                    imageVector = if (gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
+                    contentDescription = if (gridMode) "Ver como lista" else "Ver como grade"
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LibraryFilter.values().forEach { option ->
+                FilterChip(
+                    selected = filter == option,
+                    onClick = { onFilterChange(option) },
+                    label = { Text(option.label) }
+                )
+            }
+        }
+    }
+}
+
+/** "Não lidas" = sem nenhum progresso salvo; "Em andamento" = já começou a ler. */
+private fun List<FavoriteEntity>.filterFavorites(
+    filter: LibraryFilter,
+    progress: List<ProgressEntity>
+): List<FavoriteEntity> {
+    val readKeys = progress.map { it.workKey }.toSet()
+    return when (filter) {
+        LibraryFilter.ALL -> this
+        LibraryFilter.UNREAD -> filter { it.workKey !in readKeys }
+        LibraryFilter.IN_PROGRESS -> filter { it.workKey in readKeys }
+    }
+}
+
+private fun List<FavoriteEntity>.sortFavorites(
+    sort: LibrarySort,
+    history: List<HistoryEntity>,
+    progress: List<ProgressEntity>
+): List<FavoriteEntity> {
+    val lastReadAt = history.associate { it.workKey to it.updatedAt }
+    val lastProgressAt = progress
+        .groupBy { it.workKey }
+        .mapValues { (_, entries) -> entries.maxOf { it.updatedAt } }
+    // Última atividade: progresso mais recente, senão histórico, senão data de favorito.
+    fun recentAt(fav: FavoriteEntity): Long =
+        maxOf(lastProgressAt[fav.workKey] ?: 0L, lastReadAt[fav.workKey] ?: 0L, fav.addedAt)
+    // "Mais lidos": nº de capítulos com posição salva; desempate pela leitura mais recente.
+    val readCount = progress.groupBy { it.workKey }.mapValues { (_, entries) -> entries.size }
+    return when (sort) {
+        LibrarySort.TITLE -> sortedBy { it.title.lowercase() }
+        LibrarySort.RECENT -> sortedByDescending { recentAt(it) }
+        LibrarySort.MOST_READ -> sortedWith(
+            compareByDescending<FavoriteEntity> { readCount[it.workKey] ?: 0 }
+                .thenByDescending { recentAt(it) }
+        )
     }
 }
 
