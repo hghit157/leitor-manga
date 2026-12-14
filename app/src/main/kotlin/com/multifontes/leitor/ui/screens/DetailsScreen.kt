@@ -1,6 +1,7 @@
 package com.multifontes.leitor.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +26,8 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +36,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -62,6 +68,7 @@ import com.multifontes.leitor.data.downloads.DownloadManager
 import com.multifontes.leitor.data.downloads.DownloadProvider
 import com.multifontes.leitor.data.downloads.DownloadResult
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.data.settings.SettingsStore
 import com.multifontes.leitor.db.ProgressEntity
 import com.multifontes.leitor.model.Chapter
 import com.multifontes.leitor.model.Episode
@@ -102,7 +109,9 @@ data class DetailsUiState(
     /** Capítulos sem imagens (novel do Manhastro): não mostram botão de download. */
     val noImageChapters: Set<String> = emptySet(),
     val downloadError: String? = null,
-    val downloadingAll: Boolean = false
+    val downloadingAll: Boolean = false,
+    /** Sugestões (1.3.5): obras da mesma fonte com géneros em comum. */
+    val suggestions: List<Work> = emptyList()
 )
 
 /** Estado do botão de download de um capítulo na lista. */
@@ -115,7 +124,13 @@ private sealed interface ChapterDownloadUi {
 
 class DetailsViewModel(
     private val repository: LibraryRepository,
-    private val downloadManager: DownloadManager
+    private val downloadManager: DownloadManager,
+    /**
+     * Pref fetchDetailsOnFavorite (1.3.5): só atualiza totalChapters/géneros
+     * do favorito quando ligada. Null = sem SettingsStore, comporta-se
+     * como ligada (o valor por omissão da pref).
+     */
+    private val settingsStore: SettingsStore? = null
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(DetailsUiState())
@@ -132,10 +147,14 @@ class DetailsViewModel(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null, chaptersError = null, episodesError = null, work = work) }
+            _state.update { it.copy(isLoading = true, error = null, chaptersError = null, episodesError = null, work = work, suggestions = emptyList()) }
+            loadSuggestions(work)
             try {
-                if (work.source == SourceId.ANIME) {
-                    val (fullWork, episodes) = Sources.anime.details(work)
+                // Anime (1.3.5): Animes Online ou AnimeFire — a fonte é
+                // escolhida pela obra; o resto é igual para as duas.
+                if (isAnimeSource(work.source)) {
+                    val animeSource = if (work.source == SourceId.ANIMEFIRE) Sources.animeFire else Sources.anime
+                    val (fullWork, episodes) = animeSource.details(work)
                     WorkStore.work = fullWork
                     WorkStore.episodes = episodes
                     _state.update { it.copy(isLoading = false, work = fullWork, episodes = episodes, episodesError = null) }
@@ -168,15 +187,18 @@ class DetailsViewModel(
                     // guardada está vazia (ex.: as 11 do Império). Os
                     // géneros (1.3.3) alimentam a grade "Categorias" da
                     // Biblioteca. O UPDATE não faz nada quando a obra não
-                    // é favorita.
-                    viewModelScope.launch {
-                        runCatching {
-                            repository.updateFavoriteDetails(
-                                workKey = work.workKey(),
-                                totalChapters = chapters.size,
-                                coverUrl = fullWork.coverUrl,
-                                genres = fullWork.genres
-                            )
+                    // é favorita. Só se grava quando a pref
+                    // fetchDetailsOnFavorite está ligada (1.3.5).
+                    if (settingsStore?.fetchDetailsOnFavorite != false) {
+                        viewModelScope.launch {
+                            runCatching {
+                                repository.updateFavoriteDetails(
+                                    workKey = work.workKey(),
+                                    totalChapters = chapters.size,
+                                    coverUrl = fullWork.coverUrl,
+                                    genres = fullWork.genres
+                                )
+                            }
                         }
                     }
                 }
@@ -186,8 +208,8 @@ class DetailsViewModel(
                     it.copy(
                         isLoading = false,
                         error = "Não foi possível carregar os detalhes.",
-                        chaptersError = if (work.source == SourceId.ANIME) null else message,
-                        episodesError = if (work.source == SourceId.ANIME) message else null
+                        chaptersError = if (isAnimeSource(work.source)) null else message,
+                        episodesError = if (isAnimeSource(work.source)) message else null
                     )
                 }
             }
@@ -207,6 +229,36 @@ class DetailsViewModel(
         }
     }
 
+    /**
+     * Sugestões (1.3.5): populares da mesma fonte com géneros em comum com
+     * esta obra, sem ela própria, até 6. Sem géneros na obra ou com falha
+     * de rede, a lista fica vazia e a secção fica escondida.
+     */
+    private fun loadSuggestions(work: Work) {
+        if (work.genres.isEmpty()) return
+        viewModelScope.launch {
+            val suggestions = runCatching {
+                val popular = when (work.source) {
+                    SourceId.ANIME -> Sources.anime.popular(1)
+                    SourceId.ANIMEFIRE -> Sources.animeFire.popular(1)
+                    SourceId.MANGAFLIX -> Sources.mangaFlix.popular(1)
+                    SourceId.MANHASTRO -> Sources.manhastro.popular(1)
+                    SourceId.VEGITOONS -> Sources.vegitoons.popular(1)
+                    SourceId.IMPERIO_BRITANNIA -> Sources.imperioBritannia.popular(1)
+                    SourceId.MANGAFIRE -> Sources.mangaFire.popular(1)
+                    SourceId.GOLDENMANGA -> Sources.goldenManga.popular(1)
+                    else -> emptyList()
+                }
+                val ownKey = work.workKey()
+                popular.filter { candidate ->
+                    candidate.workKey() != ownKey &&
+                        candidate.genres.any { genre -> genre in work.genres }
+                }.distinctBy { it.workKey() }.take(6)
+            }.getOrDefault(emptyList())
+            _state.update { it.copy(suggestions = suggestions) }
+        }
+    }
+
     fun toggleFavorite() {
         val work = _state.value.work ?: return
         viewModelScope.launch {
@@ -217,7 +269,7 @@ class DetailsViewModel(
     /** Baixa um capítulo para ler offline (só mangá/manhwa). */
     fun downloadChapter(chapter: Chapter) {
         val work = _state.value.work ?: return
-        if (work.source == SourceId.ANIME) return
+        if (isAnimeSource(work.source)) return
         viewModelScope.launch {
             downloadChapterInternal(work, chapter)
         }
@@ -226,7 +278,7 @@ class DetailsViewModel(
     /** Baixa todos os capítulos ainda não baixados, um a seguir ao outro. */
     fun downloadAll() {
         val work = _state.value.work ?: return
-        if (work.source == SourceId.ANIME) return
+        if (isAnimeSource(work.source)) return
         viewModelScope.launch {
             _state.update { it.copy(downloadingAll = true, downloadError = null) }
             for (chapter in _state.value.chapters) {
@@ -263,17 +315,23 @@ class DetailsViewModel(
 fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
     val context = LocalContext.current
     val downloadManager = remember(context) { DownloadProvider.get(context) }
-    val factory = remember(repository, downloadManager) {
+    // SettingsStore (1.3.5): a DetailsScreen não o recebe do NavGraph, por
+    // isso cria a sua instância — lê as SharedPreferences na construção.
+    // Serve só para a pref fetchDetailsOnFavorite do ViewModel.
+    val settingsStore = remember(context) { SettingsStore(context.applicationContext) }
+    val factory = remember(repository, downloadManager, settingsStore) {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                DetailsViewModel(repository, downloadManager) as T
+                DetailsViewModel(repository, downloadManager, settingsStore) as T
         }
     }
     val viewModel: DetailsViewModel = viewModel(factory = factory)
     val state by viewModel.state.collectAsState()
     val work = state.work
     var synopsisExpanded by remember { mutableStateOf(false) }
+    // Busca de capítulo/episódio (1.3.5): filtra a lista em tempo real.
+    var chapterQuery by remember { mutableStateOf("") }
 
     // Abre a Biblioteca filtrada por um género (1.3.4): grava o género
     // nas preferências da Biblioteca (para valer mesmo que o app seja
@@ -291,6 +349,18 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    // Partilha por ACTION_SEND (1.3.5): título + link dos detalhes.
+    // Sem dados inventados: se não houver link, partilha só o título.
+    fun shareWork(work: Work) {
+        val text = if (work.detailUrl.isNotBlank()) "${work.title}\n${work.detailUrl}" else work.title
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, work.title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "Compartilhar ${work.title}"))
     }
 
     when {
@@ -355,18 +425,6 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                 .align(Alignment.BottomStart)
                                 .padding(16.dp)
                         ) {
-                            if (work.status.isNotBlank()) {
-                                Text(
-                                    text = work.status,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Primary)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
                             Text(text = work.title, style = MaterialTheme.typography.headlineLarge)
                             if (work.extraInfo.isNotBlank()) {
                                 Text(
@@ -374,6 +432,27 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            // Selos (1.3.5) por baixo do título: só o que existe
+                            // de verdade — status, fonte e total de capítulos ou
+                            // episódios. Sem ano nem visualizações: o modelo Work
+                            // não tem esses dados. Sem avaliação: as fontes não
+                            // devolvem nota.
+                            val totalKnown = totalCount(work, state)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (work.status.isNotBlank()) {
+                                    InfoChip(work.status)
+                                }
+                                InfoChip(sourceDisplayName(work.source))
+                                if (totalKnown > 0) {
+                                    InfoChip(totalLabel(work.source, totalKnown))
+                                }
                             }
                         }
                     }
@@ -427,7 +506,7 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
 
                 // Selo de progresso + botão Continuar (só mangá/manhwa — anime tem o seu abaixo).
                 val progress = state.progress
-                if (progress != null && work.source != SourceId.ANIME) {
+                if (progress != null && !isAnimeSource(work.source)) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
@@ -459,7 +538,7 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
                 // Anime: episódio assistido + botão Continuar para o player.
-                if (progress != null && work.source == SourceId.ANIME) {
+                if (progress != null && isAnimeSource(work.source)) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
@@ -491,25 +570,38 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
 
-                // Botão Favoritar.
+                // Favoritar + Compartilhar (1.3.5).
                 item {
-                    FilledTonalButton(
-                        onClick = { viewModel.toggleFavorite() },
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = if (state.isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (state.isFavorite) "Favoritado" else "Favoritar")
+                        FilledTonalButton(
+                            onClick = { viewModel.toggleFavorite() },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (state.isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (state.isFavorite) "Favoritado" else "Favoritar")
+                        }
+                        OutlinedButton(
+                            onClick = { shareWork(work) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Compartilhar")
+                        }
                     }
                 }
 
                 // Lista de capítulos ou episódios.
-                if (work.source == SourceId.ANIME) {
+                if (isAnimeSource(work.source)) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(text = "Episódios", style = MaterialTheme.typography.titleLarge)
@@ -527,6 +619,13 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            // Busca de episódio (1.3.5): filtra por número ou nome.
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ChapterSearchField(
+                                query = chapterQuery,
+                                onQueryChange = { chapterQuery = it },
+                                label = "Buscar episódio..."
+                            )
                         }
                     }
                     if (state.isLoading) {
@@ -539,7 +638,11 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                             ) { CircularProgressIndicator(color = Primary) }
                         }
                     }
-                    items(state.episodes) { episode ->
+                    // Lista filtrada pela busca (1.3.5); sem busca, a lista toda.
+                    val filteredEpisodes = state.episodes.filter { episode ->
+                        matchesQuery(episode.number, episode.name, chapterQuery)
+                    }
+                    items(filteredEpisodes) { episode ->
                         EpisodeRow(episode) {
                             WorkStore.currentEpisode = episode
                             navController.navigate(Routes.PLAYER)
@@ -560,10 +663,11 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                             }
                         }
                     }
-                    if (!state.isLoading && state.episodes.isEmpty() && state.episodesError == null) {
+                    if (!state.isLoading && filteredEpisodes.isEmpty() && state.episodesError == null) {
                         item {
                             Text(
-                                text = "Nenhum episódio encontrado.",
+                                text = if (chapterQuery.isBlank()) "Nenhum episódio encontrado."
+                                else "Nenhum episódio corresponde à busca.",
                                 modifier = Modifier.padding(16.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -629,6 +733,13 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
+                            // Busca de capítulo (1.3.5): filtra por número ou nome.
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ChapterSearchField(
+                                query = chapterQuery,
+                                onQueryChange = { chapterQuery = it },
+                                label = "Buscar capítulo..."
+                            )
                         }
                     }
                     if (state.isLoading) {
@@ -641,7 +752,11 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                             ) { CircularProgressIndicator(color = Primary) }
                         }
                     }
-                    items(state.chapters) { chapter ->
+                    // Lista filtrada pela busca (1.3.5); sem busca, a lista toda.
+                    val filteredChapters = state.chapters.filter { chapter ->
+                        matchesQuery(chapter.number, chapter.name, chapterQuery)
+                    }
+                    items(filteredChapters) { chapter ->
                         val key = downloadManager.chapterKey(work, chapter)
                         val downloadState = when {
                             chapter.id in state.noImageChapters -> ChapterDownloadUi.NoImages
@@ -676,13 +791,36 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                             }
                         }
                     }
-                    if (!state.isLoading && state.chapters.isEmpty() && state.chaptersError == null) {
+                    if (!state.isLoading && filteredChapters.isEmpty() && state.chaptersError == null) {
                         item {
                             Text(
-                                text = "Nenhum capítulo encontrado.",
+                                text = if (chapterQuery.isBlank()) "Nenhum capítulo encontrado."
+                                else "Nenhum capítulo corresponde à busca.",
                                 modifier = Modifier.padding(16.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+
+                // Sugestões (1.3.5): obras da mesma fonte com géneros em comum.
+                // Sem nota: as fontes não devolvem avaliação. Secção escondida
+                // quando a lista está vazia.
+                if (state.suggestions.isNotEmpty()) {
+                    item {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(text = "Sugestões", style = MaterialTheme.typography.titleLarge)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(state.suggestions) { suggestion ->
+                                    SuggestionCard(work = suggestion) {
+                                        WorkStore.work = suggestion
+                                        WorkStore.chapters = emptyList()
+                                        WorkStore.episodes = emptyList()
+                                        navController.navigate(Routes.DETAILS)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -842,5 +980,102 @@ private fun EpisodeRow(episode: Episode, onClick: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** true para as fontes de anime (Animes Online e AnimeFire, 1.3.5). */
+private fun isAnimeSource(source: SourceId): Boolean =
+    source == SourceId.ANIME || source == SourceId.ANIMEFIRE
+
+/** Total conhecido de capítulos/episódios: o guardado na obra, ou o tamanho da lista já carregada; 0 = desconhecido (não se mostra). */
+private fun totalCount(work: Work, state: DetailsUiState): Int {
+    if (work.totalChapters > 0) return work.totalChapters
+    return if (isAnimeSource(work.source)) state.episodes.size else state.chapters.size
+}
+
+/** "381 capítulos", "1 capítulo", "12 episódios" ou "1 episódio". */
+private fun totalLabel(source: SourceId, total: Int): String {
+    val isAnime = isAnimeSource(source)
+    return when {
+        total == 1 && isAnime -> "1 episódio"
+        total == 1 -> "1 capítulo"
+        isAnime -> "$total episódios"
+        else -> "$total capítulos"
+    }
+}
+
+/** Nome de exibição da fonte (ex.: MangaFlix, Animes Online). */
+private fun sourceDisplayName(source: SourceId): String = when (source) {
+    SourceId.MANGAFLIX -> "MangaFlix"
+    SourceId.MANHASTRO -> "Manhastro"
+    SourceId.ANIME -> "Animes Online"
+    SourceId.VEGITOONS -> "Vegitoons"
+    SourceId.IMPERIO_BRITANNIA -> "Império"
+    SourceId.MANGAFIRE -> "MangaFire"
+    SourceId.GOLDENMANGA -> "GoldenManga"
+    SourceId.ANIMEFIRE -> "AnimeFire"
+}
+
+/** Filtra capítulos/episódios por número ou nome, em tempo real. */
+private fun matchesQuery(number: Float, name: String, query: String): Boolean {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return true
+    val numberLabel =
+        if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
+    return numberLabel.contains(q) || name.lowercase().contains(q)
+}
+
+/** Selo pequeno de informação (status, fonte, total) — texto sobre fundo suave. */
+@Composable
+private fun InfoChip(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
+}
+
+/** Campo de busca de capítulo/episódio por cima da lista. */
+@Composable
+private fun ChapterSearchField(query: String, onQueryChange: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(label) },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        singleLine = true
+    )
+}
+
+/** Cartão de sugestão: capa + título, sem nota (não há dados de avaliação). */
+@Composable
+private fun SuggestionCard(work: Work, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(120.dp)
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = work.coverUrl,
+            contentDescription = "Capa de ${work.title}",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(170.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(SurfaceVariant)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = work.title,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
