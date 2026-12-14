@@ -1,12 +1,206 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-> Estado em 14/12/2026 (~07:30): **1.1.0 PRONTA NO CÓDIGO — falta publicar.**
-> A v1.0.0 já foi publicada e a APK entregue ao usuário em 14/12/2026
-> às 7h (build do Actions passou, run 49215296265; APK verificada em
-> `~/workspace/leitor-1.0.0.apk`, 19,9 MB). A 1.1.0 está completa
-> localmente em `~/workspace/leitor-manga/` — nada enviado ao GitHub
-> ainda. O player NÃO foi mexido: a integração do player novo está
-> pendente de um arquivo que o usuário vai enviar.
+> Estado em 14/12/2026 (~09:00): **1.2.0 PRONTA PARA PUBLICAR — código
+> completo local, compile-check da camada de dados limpo, A PUBLICAR.**
+> A 1.1.0 já foi entregue ao usuário às ~08:00 de hoje
+> (`~/workspace/leitor-1.1.0.apk`, run 49279623396). A 1.2.0 inclui
+> TUDO: player com Arc, tracker de anime, banco v2/v3, contagem,
+> Novidades, 3 fontes novas (Vegitoons, Império, MangaFire — importador
+> com 365 obras) e downloads offline. Falta: subir a 1.2.0 ao repo pelo
+> navegador do celular (lista COMPLETA de 33 ficheiros no passo a passo
+> abaixo — a lista antiga estava incompleta), esperar o Actions, baixar
+> e verificar a APK (`~/workspace/leitor-1.2.0.apk`).
+>
+> Tentativa de upload às 08:14 (sessão privada da manhã) FALHOU sem
+> enviar nada: o navegador dessa sessão estava em modo só de leitura,
+> sem permissão de escrita, e o GitHub nem estava logado lá. Não
+> repetir por esse caminho — o upload tem de correr no chat principal,
+> onde o navegador do celular tem escrita e login. Plano pronto: 16
+> ficheiros, pasta por pasta, commit "Leitor 1.2.0: Arc Player +
+> tracker de anime", e depois esperar o Actions.
+>
+> Capa nova (14/12/2026 às 08:15): o usuário mandou uma imagem nova
+> (personagem de cabelo laranja com máscara preta) e pediu para usar
+> como capa do app — a da Alice "ficou muito simples". O ficheiro
+> `res/drawable/alice_full.webp` foi substituído pela imagem dele
+> (736×1313, WebP). Às 08:20 ele pediu o ícone também: o
+> `ic_launcher_foreground.webp` agora é um recorte quadrado da mesma
+> imagem (rosto + ombros, 432×432), no lugar do recorte da Alice.
+
+## Novidades da 1.2.0 (14/12/2026, manhã)
+
+### Teste de extração do vídeo — RESULTADO (o ponto de risco)
+
+Testado ao vivo em 14/12/2026 com o episódio real 62512
+("Kimi no Koto ga Daidaidaidaidaisuki na 100-nin no Kanojo 3 Dublado
+Episódio 3"):
+
+- O post do episódio na WP REST (`/wp-json/wp/v2/posts/62512`,
+  `content.rendered` vazio) guarda o player em
+  `meta_box.ero_embed`:
+  `[prime id='https://anidrive.click/token/t1zaw747sap7w48?prime']` e
+  `[embed id='https://anidrive.click/token/t1zaw747sap7w48']`.
+- Ou seja: **o embed é uma página do host anidrive.click
+  (`/token/<token>`), não um ficheiro de vídeo.** Não há API pública
+  do host para resolver o token num link direto; a página devolve 403
+  a crawlers (Cloudflare) e o stream (.m3u8/.mp4) só aparece em
+  runtime, dentro do player em JavaScript. Não há link direto
+  estático para extrair — e nenhum foi inventado.
+- Solução implementada (honesta): o app busca o `ero_embed` pela REST,
+  abre a página do player do host direto no WebView (sem passar pela
+  página do episódio, que às vezes nem carrega; se falhar, volta para
+  a página do episódio) e **captura o stream em runtime** via
+  `WebViewClient.shouldInterceptRequest` (qualquer requisição
+  .m3u8/.mp4) + sonda a `<video>` no documento principal. Quando há
+  link real, aparece o botão **"Assistir no Arc Player"** (ACTION_VIEW,
+  `video/*`, package `com.videoplayer.arcplayer`; sem o Arc instalado,
+  abre o seletor de players; sem player nenhum, Toast). **Sem stream
+  detetado, o botão nem aparece e o WebView continua como antes.**
+  O link pode ser assinado e expirar — é capturado na hora, por
+  episódio. Não testado em runtime (só no celular do usuário dá para
+  confirmar se o host serve o .m3u8 e se o Arc abre).
+
+### Player (PlayerScreen.kt)
+
+- Carrega `episode.embedUrl` (página do player) quando há embed, senão
+  `pageUrl` como antes; `onReceivedError` na página principal volta
+  para `pageUrl` (uma vez).
+- Interceção do stream + botão Arc Player (acima). Grava o episódio
+  assistido ao abrir (alimenta o tracker).
+- Limite: se o host usar blob URL sem requisição .m3u8/.mp4 visível, ou
+  DRM, o botão não aparece — o WebView continua a única opção.
+
+### Layout estilo anime.com (aba Anime)
+
+- **Tracker "Meus animes"**: cartões com capa, título, "EP x/y" e
+  botões −/+ do episódio assistido (guarda no Room, chave única
+  `"$workKey:ep"`); tocar abre os Detalhes. O progresso é gravado ao
+  abrir um episódio no player e pelos botões +/−.
+- **Chips de tema/género** (LazyRow com FilterChip) e **grade de
+  categorias** (3 colunas, 9 géneros mais frequentes) — só géneros
+  reais das obras carregadas; tocar filtra as listas "Em alta" e
+  "Atualizados". Sem faixa "Airing this week": a API não devolve
+  calendário de estreias, não foi inventado.
+- Detalhes do anime: "Assistido até o ep. N" + botão "Continuar —
+  Ep. N" que abre o player no episódio certo. "Continuar lendo" da
+  Home agora mostra "Episódio N de M" para anime.
+
+### Banco de dados v2 (migração sem perda)
+
+- `history.detailUrl` (novo): a URL da página de detalhes, para o
+  tracker e o "Continuar lendo" reabrirem a obra. `MIGRATION_1_2`
+  (`ALTER TABLE history ADD COLUMN detailUrl TEXT NOT NULL DEFAULT ''`),
+  registada no DatabaseProvider. Sem isto a 1.1.0 apagaria a biblioteca
+  ao subir de versão (fallbackToDestructiveMigration).
+- `BackupHistory.detailUrl` no JSON de backup (default `""`: backups
+  da 1.1.0 continuam a ler).
+
+### Ficheiros alterados na 1.2.0 (13)
+
+`data/dto/AnimesOnlineDto.kt` (ero_embed), `data/api/AnimesOnlineApi.kt`
+(busca ero_embed + extractEmbedUrl), `model/Models.kt`
+(Episode.embedUrl), `data/repo/LibraryRepository.kt`
+(saveEpisodeProgress/setEpisodeNumber + detailUrl no histórico),
+`db/Entities.kt` (HistoryEntity.detailUrl), `db/AppDatabase.kt`
+(v2 + MIGRATION_1_2), `db/DatabaseProvider.kt` (addMigrations),
+`data/backup/BackupManager.kt` (detailUrl no JSON),
+`ui/screens/PlayerScreen.kt` (Arc Player + interceção + progresso),
+`ui/screens/AnimeScreen.kt` (tracker + chips + grade),
+`ui/screens/DetailsScreen.kt` (progresso de anime),
+`ui/screens/HomeScreen.kt` (versão + ContinueCard de anime),
+`ui/nav/NavGraph.kt` (repository no Anime/Player),
+`app/build.gradle.kts` (versionCode 3, versionName "1.2.0"),
+`README.md`, `STATUS.md`. Keystore e workflow NÃO mexidos.
+
+### Compile-check local (1.2.0)
+
+- Camada de dados completa (model + dto + api + repo + settings +
+  backup + db, com stubs mínimos do Room): **só os 2 erros conhecidos
+  do `android-stub.jar`** (SettingsStore setLocale /
+  createConfigurationContext — APIs reais do Android, iguais aos da
+  1.1.0). Zero erros no código novo (migração, repositório, API,
+  BackupManager).
+- UI (Compose) não dá para verificar local — o primeiro build real é
+  no GitHub Actions, depois da publicação.
+
+### Resto da 1.2.0 — contagem, Novidades, fontes novas, downloads
+(adicionado pelo coordenador, sem tocar na secção acima)
+
+- **Contagem na Biblioteca** (`LibraryScreen.kt`): cabeçalho com "261
+  obras" (singular "1 obra"); com filtro ativo mostra "X de 261 obras";
+  na aba Histórico mostra "N itens no histórico".
+- **Secção "Novidades"** (`data/Changelog.kt` novo + `SettingsScreen.kt`,
+  no fim dos Ajustes): lista expansível por versão (1.2.0 aberta, as
+  antigas fechadas), em português simples. A entrada da 1.2.0 já está
+  completa: 3 fontes novas, importação com 365 obras, botão do Arc
+  Player, downloads offline, tracker de anime, contagem e Novidades.
+- **3 fontes novas de mangá** (verificação ao vivo em
+  `STATUS-1.2.0-fontes.md`, local, não vai para o repo): **Vegitoons**
+  (API `api.vegitoons.black`, sem login; detalhe traz capítulos; VIP
+  dá erro claro), **Império da Britânia** (API MangoTheme; token
+  `X-API-Token` extraído em runtime do chunk `env-*.js` da home, cache
+  10 min, refresh em 401/403; `X-Noencryptionbritta: 1`; capítulos
+  decimais como texto; paywall dá erro claro) e **MangaFire** (API
+  `mangafire.to/api`; parâmetro `vrf` anti-bot portado do oficial
+  `VrfSigner.kt`, testado: mesmo `vrf` que a reprodução em Python e
+  HTTP 200 ao vivo; só pt-br; duplicados preferem o oficial). Ficheiros:
+  `VegitoonsApi.kt` + `VegitoonsDto.kt`, `ImperioBritanniaApi.kt` +
+  `ImperioDto.kt`, `MangaFireApi.kt` + `MangaFireDto.kt` +
+  `VrfSigner.kt`; `SourceId` ganhou `VEGITOONS`, `IMPERIO_BRITANNIA`,
+  `MANGAFIRE`; `Sources.mangaSources` com as 5 fontes; busca "Todas"
+  apanha-as automaticamente; filtros por fonte novos na
+  `SearchScreen.kt` (Vegitoons, Império, MangaFire).
+- **Importador .tachibk** (`TachibkImporter.kt`): ids novos
+  (Vegitoons 7104462396017692362, Império 7355004027880350247,
+  MangaFire 7842137233968841729) + correção de um bug pré-existente
+  (as 5 categorias vêm DEPOIS das 2.664 obras no ficheiro, por isso
+  `categories` vinha sempre vazio — agora duas passagens). Teste com o
+  backup real: **261 → 365 importáveis (+104)**, lendo 75 → 100 (+25).
+  `BackupManager.kt` ganhou o mapeamento dos 3 ids (sem isto as obras
+  novas eram parseadas mas descartadas).
+- **Fontes fora da 1.2.0** (documentado, não implementado): Roxinha
+  (leitura exige login via WebView + ticket), Verdinha (capítulos
+  exigem login + VIP pago), Nexus Toons (duvidosa: detalhe cifrado
+  `{d, v}`, `/api/read/{id}` sem confirmação — o `NexusDecrypt` não
+  foi portado), GoldenManga BR (site morto, domínio à venda), Manga
+  Livre (morta, site fechou).
+- **Downloads offline** (`data/downloads/DownloadManager.kt` novo;
+  `db` v3 com `MIGRATION_2_3` + tabela `downloads`; `MIGRATION_1_2`
+  mantida): imagens em `files/downloads/<fonte>/<obraId>/<capituloId>/`
+  (grava em pasta `.tmp` e só move no fim), botão por capítulo e
+  "Baixar todos" nos Detalhes, selo "Baixado", leitor offline-first
+  (disco primeiro, rede quando não há), gestão em Ajustes → Downloads
+  (espaço ocupado, apagar por obra/tudo), filtro "Só baixados" na
+  Biblioteca. Sem WorkManager (coroutine na tela de detalhes — pára se
+  o app fechar, retoma com um toque); capítulos de novel sem imagens
+  não dão para baixar.
+- **Correções de integração** (o build falharia sem elas): `when`
+  exaustivo em `ReaderScreen.kt`, `DownloadManager.kt` e
+  `BackupManager.kt` ganhou os 3 ramos das fontes novas; mais um `when`
+  em `DetailsScreen.kt` (tinha `else -> mangaFlix`, que mandava obras
+  das fontes novas para a API errada).
+- **CORREÇÃO — imagens da capa e do ícone (pedido do usuário, NÃO
+  erro)**: às 08:15 e 08:20 de 14/12 o usuário pediu ele mesmo para
+  trocar a capa e o ícone do app pela imagem nova (personagem de
+  cabelo laranja com máscara preta), porque a da Alice "ficou muito
+  simples". O coordenador da 1.2.0 interpretou a troca como erro e
+  repôs as imagens da Alice a partir da APK 1.1.0 — essa reposição
+  estava errada e foi desfeita pelo agente principal às 08:40: os
+  ficheiros `res/drawable/alice_full.webp` (SHA-256 `f71bff42...`) e
+  `res/drawable/ic_launcher_foreground.webp` (SHA-256 `1cdb6d2c...`)
+  são a imagem nova do usuário e **ENTRAM na lista de upload da
+  1.2.0**.
+- **Compile-check final da 1.2.0** (coordenador, kotlinc 2.4.21):
+  camada de dados completa (model + dto + api + settings + backup +
+  repo + downloads + db, com stubs Room em
+  `~/workspace/.compile-check/room-stubs/`): **só os 2 erros conhecidos
+  do `android-stub.jar`** (SettingsStore 120–121). Todos os 45
+  ficheiros Kotlin: 2.411 erros, todos em cascata de AndroidX/Compose/
+  Room/Coil/`R` fora do classpath (2.282 "unresolved reference"; o
+  resto é inferência de tipo a jusante) — zero erros de sintaxe, zero
+  erros nos símbolos novos.
+
+## O que é
 
 ## O que é
 
@@ -83,6 +277,9 @@ layout para o Leitor (arquivos em
 - Aproveitar no Leitor: chips de tema/gênero e grade de categorias na
   Home; cartões de anime com progresso de episódios e +/− na aba Anime;
   faixa de lançamentos da semana. Manter o visual dark atual do Leitor.
+  **FEITO na 1.2.0** (ver secção no topo): chips + grade na aba Anime,
+  tracker "Meus animes" com +/−, sem a faixa da semana (a API não
+  devolve calendário de estreias).
 
 ## Arquivos principais da 1.1.0 (36 arquivos Kotlin no total)
 
@@ -141,8 +338,8 @@ layout para o Leitor (arquivos em
 `hghit157/leitor-manga` — público. URL:
 https://github.com/hghit157/leitor-manga
 
-Versão no repo hoje: **1.0.0** (29 commits, último `bd1fd0a`). A 1.1.0
-ainda NÃO foi enviada.
+Versão no repo hoje: **1.1.0** (commit c42db34, run 49279623396).
+A 1.2.0 ainda NÃO foi enviada — código local pronto, ver secção no topo.
 
 ## Limites conhecidos (documentados no código e no README)
 
@@ -154,17 +351,31 @@ ainda NÃO foi enviada.
   Detalhes, Anime, Player e WorkCard ainda têm textos fixos em PT — só
   NavGraph, SettingsScreen e ReaderScreen usam `stringResource`.
 - Seção de fundo personalizado e tela de backup têm textos fixos em PT.
-- Player: o vídeo depende do embed do site Animes Online — se a Cloudflare
-  desafiar ou o embed mudar, o vídeo pode não tocar (a tela ainda mostra
-  a página do episódio). Nada de mp4 extraído. **Integração do player
-  novo pendente do arquivo do usuário.**
+- Player (1.2.0): o vídeo vem do embed do Animes Online (host
+  anidrive.click, página `token/<token>`). O app abre a página do
+  player direto no WebView (volta para a página do episódio se falhar)
+  e captura o stream (.m3u8/.mp4) em runtime para o botão "Assistir no
+  Arc Player". O host não tem API para resolver o token num link
+  direto, e o link pode ser assinado/expirar. Sem stream detetado, o
+  botão nem aparece e o WebView continua como antes. Testar no celular:
+  abrir um episódio, esperar o botão aparecer e tocar nele com o Arc
+  Player instalado.
 - Manhastro: capítulos de novel (`text: true`) não têm imagens — a API
   lança erro nesses casos; documentado para tratar na UI.
 - Animes Online: dublados e legendados são entradas separadas no site.
-- Importação .tachibk: só MangaFlix e Manhastro são reconhecidos; o
-  resto aparece na lista de não importadas. Histórico sem progresso
-  correspondente é restaurado via `saveProgress` com o último capítulo
-  lido (cria progresso com `pageIndex = 0`).
+- Importação .tachibk: MangaFlix, Manhastro, Vegitoons, Império da
+  Britânia e MangaFire são reconhecidos (365 obras no backup do
+  usuário, 100 na lista lendo). Roxinha e Verdinha (login/VIP),
+  Nexus Toons (detalhe cifrado), GoldenManga BR (morta) e Manga Livre
+  (morta) ficam de fora. Histórico sem progresso correspondente é
+  restaurado via `saveProgress` com o último capítulo lido (cria
+  progresso com `pageIndex = 0`).
+- Downloads offline: o download corre numa coroutine da tela de
+  detalhes — pára se o app fechar a meio (retoma com um toque),
+  sequencial (um capítulo de cada vez); capítulos de novel sem imagens
+  não dão para baixar; a Home continua com secções só de MangaFlix e
+  Manhastro (as fontes novas aparecem na busca "Todas" e na biblioteca
+  via importação).
 
 ## Histórico da v1.0.0 (resumo)
 
@@ -194,32 +405,54 @@ Lições de build registradas nas seções abaixo.
 - O cache do Gradle no workflow está desativado (`cache-disabled: true`)
   — dois builds falharam na resolução do plugin KSP com cache ligado.
 
-## Passo a passo para publicar a 1.1.0
+## Passo a passo para publicar a 1.2.0
 
 1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
    celular, logado, sem aprovações por arquivo — o mesmo caminho usado
-   na 1.0.0. Arquivos novos/alterados na 1.1.0: os 8 arquivos Kotlin
-   novos listados acima, `Color.kt`, `Theme.kt`, `MainActivity.kt`,
-   `NavGraph.kt`, `ReaderScreen.kt`, `LibraryScreen.kt`,
-   `DetailsScreen.kt`, `HomeScreen.kt`, `LibraryRepository.kt`,
-   `SettingsStore.kt` (novo), `app/build.gradle.kts` (versão 1.1.0),
-   `res/values/strings.xml`, `res/values-en/strings.xml`,
-   `res/drawable/ic_launcher_foreground.webp` (novo),
-   `res/drawable/alice_full.webp` (novo), `README.md`, `STATUS.md`.
-   Atenção: `ic_launcher_foreground.xml` foi APAGADO — conferir que ele
-   some do repo; e `build.gradle.kts` existe na raiz E em `app/` — são
-   ficheiros diferentes, subir cada um na sua pasta.
+   na 1.0.0 e na 1.1.0. **Lista COMPLETA da 1.2.0 (35 ficheiros — a
+   lista antiga aqui em baixo estava incompleta, só tinha os da cópia
+   paralela):**
+   `data/dto/AnimesOnlineDto.kt`, `data/dto/VegitoonsDto.kt` (novo),
+   `data/dto/ImperioDto.kt` (novo), `data/dto/MangaFireDto.kt` (novo),
+   `data/api/AnimesOnlineApi.kt`, `data/api/ApiClient.kt`,
+   `data/api/Sources.kt`, `data/api/VegitoonsApi.kt` (novo),
+   `data/api/ImperioBritanniaApi.kt` (novo),
+   `data/api/MangaFireApi.kt` (novo), `data/api/VrfSigner.kt` (novo),
+   `data/Changelog.kt` (novo), `data/backup/BackupManager.kt`,
+   `data/backup/TachibkImporter.kt`,
+   `data/downloads/DownloadManager.kt` (novo),
+   `data/repo/LibraryRepository.kt`, `db/AppDatabase.kt`,
+   `db/DatabaseProvider.kt`, `db/Entities.kt`, `db/LibraryDao.kt`,
+   `model/Models.kt`, `ui/nav/NavGraph.kt`,
+   `ui/screens/AnimeScreen.kt`, `ui/screens/DetailsScreen.kt`,
+   `ui/screens/HomeScreen.kt`, `ui/screens/LibraryScreen.kt`,
+   `ui/screens/PlayerScreen.kt`, `ui/screens/ReaderScreen.kt`,
+   `ui/screens/SearchScreen.kt`, `ui/screens/SettingsScreen.kt`,
+   `app/build.gradle.kts` (versionCode 3, versionName "1.2.0"),
+   `res/drawable/alice_full.webp` (capa nova do usuário),
+   `res/drawable/ic_launcher_foreground.webp` (ícone novo do usuário),
+   `README.md`, `STATUS.md`. `build.gradle.kts` existe na raiz E em
+   `app/` — são ficheiros diferentes, subir cada um na sua pasta.
+   **NÃO subir** `STATUS-1.2.0-fontes.md` / `STATUS-1.2.0-player.md`
+   (relatórios locais de pesquisa, ficam fora do repo). Nada apagado,
+   keystore e workflow intactos.
 2. Esperar o Actions ("Build APK") e baixar o artefacto
    `leitor-debug-apk` (nightly.link:
    `https://nightly.link/hghit157/leitor-manga/workflows/build-apk.yml/main/leitor-debug-apk.zip`).
 3. Verificar a APK antes de instalar: package
-   `com.multifontes.leitor`, versionName 1.1.0, versionCode 2,
+   `com.multifontes.leitor`, versionName 1.2.0, versionCode 3,
    assinatura com SHA-256 `B7731E47...F7484F` (a da keystore fixa — usar
    androguard `APK.get_certificates_der_v2()`, nunca um parser v2
-   manual), ícone com a imagem da Alice.
-4. Instalar por cima da 1.0.0 (mesma assinatura, atualiza direto) e
-   testar: Ajustes (tema claro, destaque, idioma EN, layout paginado,
-   RTL), fundo personalizado, backup JSON (exportar/importar), importar
-   o .tachibk do Komikku, biblioteca (ordenar/filtrar/grade-lista) e o
-   leitor nos dois layouts.
-5. Avisar o usuário com a APK e os passos de teste.
+   manual), tamanho plausível (~20–25 MB). Guardar em
+   `~/workspace/leitor-1.2.0.apk`.
+4. Instalar por cima da 1.1.0 (mesma assinatura, atualiza direto) e
+   testar: abrir um episódio de anime e ver se aparece o botão
+   "Assistir no Arc Player" (com o Arc Player instalado); aba Anime —
+   tracker "Meus animes" com EP x/y e botões +/−, chips de tema e grade
+   de categorias; Detalhes do anime — "Assistido até o ep. N" +
+   "Continuar"; confirmar que a biblioteca (favoritos, progresso,
+   histórico) sobreviveu à atualização (migração v2).
+5. Avisar o usuário com a APK e os passos de teste (incluindo instalar
+   o Arc Player — o ficheiro dele é um pacote dividido e pode precisar
+   de instalador tipo APKMirror Installer/SAI, não de abrir o .apk+
+   direto).

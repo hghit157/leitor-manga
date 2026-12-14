@@ -6,20 +6,34 @@ projeto MultiFontes.
 
 ## O que faz
 
-- **Mangá/manhwa** — MangaFlix e Manhastro, com busca, detalhes, lista de
-  capítulos e leitor vertical ou paginado (zoom por toque duplo, progresso
-  salvo, direção LTR ou RTL estilo mangá, manter a tela ligada).
+- **Mangá/manhwa** — MangaFlix, Manhastro, Vegitoons, Império da
+  Britânia e MangaFire, com busca (filtro por fonte ou "Todas"),
+  detalhes, lista de capítulos e leitor vertical ou paginado (zoom por
+  toque duplo, progresso salvo, direção LTR ou RTL estilo mangá, manter
+  a tela ligada).
+- **Downloads offline** — baixar capítulos (por capítulo ou "Baixar
+  todos") para o armazenamento interno do app e ler sem rede; o leitor
+  carrega do disco quando há download. Gestão em Ajustes → Downloads
+  (espaço ocupado, apagar por obra ou tudo).
 - **Anime** — Animes Online, só listagem + player embutido (WebView com a
-  página do episódio; o vídeo roda no player do site).
+  página do player do host). O app deteta o stream do vídeo (.m3u8/.mp4)
+  e oferece abrir no Arc Player (ACTION_VIEW); sem link detetado, o
+  WebView continua como antes. Aba Anime com tracker "Meus animes"
+  (progresso de episódios com botões +/−), chips de tema e grade de
+  categorias.
 - **Biblioteca local** — favoritos, histórico e "Continuar lendo" (Room),
-  com ordenação (título, recentes, mais lidos), filtro (todas, não lidas,
-  em andamento) e grade/lista.
+  com contagem de obras ("261 obras"), ordenação (título, recentes, mais
+  lidos), filtro (todas, não lidas, em andamento, só baixados) e
+  grade/lista. Secção "Novidades" nos Ajustes com o que mudou em cada
+  versão.
 - **Configurações** — tema escuro/claro/sistema, cor de destaque (violeta,
   rosa, verde-água, âmbar), idioma (português/inglês), layout e direção
   de leitura, imagem de fundo personalizada.
 - **Backup** — exporta/importa a biblioteca em JSON e importa backup do
-  Komikku/Tachiyomi (.tachibk): obras do MangaFlix e do Manhastro entram
-  como favoritos + progresso; as de outras fontes são listadas.
+  Komikku/Tachiyomi (.tachibk): obras de MangaFlix, Manhastro, Vegitoons,
+  Império da Britânia e MangaFire entram como favoritos + progresso (365
+  obras no backup do usuário, 100 na lista lendo); as de outras fontes
+  são listadas.
 - **Visual** — tema escuro estilo otaku (fundo `#0D0D17`, violeta + rosa),
   ícone e cartão Sobre com a imagem da Alice.
 
@@ -30,6 +44,12 @@ nem rehospedado:
 
 - MangaFlix — API oficial `https://api.mangaflix.net/v1`
 - Manhastro — API própria `https://api.manhastro.net`
+- Vegitoons — API própria `https://api.vegitoons.black`
+- Império da Britânia — API `https://api.imperiodabritannia.net/api`
+  (exige header `X-API-Token` público, extraído em runtime da home do
+  site, e `X-Noencryptionbritta: 1`)
+- MangaFire — API `https://mangafire.to/api` (exige parâmetro `vrf`
+  anti-bot em todas as chamadas; só capítulos em pt-br)
 - Animes Online — WP REST `https://animesonline.io/wp-json/wp/v2`
 
 ## Build
@@ -54,11 +74,30 @@ antes do build.
   direção RTL não muda a ordem (só o modo paginado inverte as páginas).
 - Idioma: vale após reiniciar o app. Home, Busca, Biblioteca, Detalhes,
   Anime, Player e WorkCard ainda têm textos fixos em português.
-- Player: o vídeo depende do embed do Animes Online — se a Cloudflare
-  desafiar ou o embed mudar, o vídeo pode não tocar (a tela ainda mostra
-  a página do episódio). A integração de um player interno está pendente
-  de um arquivo que o usuário vai enviar.
+- Player: o vídeo vem do embed do Animes Online (host anidrive.click,
+  página `token/<token>` — não é o ficheiro de vídeo). O app abre a
+  página do player direto no WebView (com volta para a página do
+  episódio se falhar) e captura o stream (.m3u8/.mp4) em runtime para
+  abrir no Arc Player. O host não tem API pública para resolver o token
+  num link direto, por isso não há link sem o player carregar: se o
+  stream não for detetado, o botão do Arc Player nem aparece. O link
+  pode ser assinado e expirar — é capturado na hora, por episódio.
 - Manhastro: capítulos de novel (`text: true`) não têm imagens.
 - Animes Online: dublados e legendados são entradas separadas no site.
-- Importação .tachibk: só MangaFlix e Manhastro são reconhecidos; obras
-  de outras fontes aparecem na lista de não importadas.
+- Importação .tachibk: MangaFlix, Manhastro, Vegitoons, Império da
+  Britânia e MangaFire são reconhecidos; obras de outras fontes aparecem
+  na lista de não importadas. Fora da 1.2.0: Roxinha e Verdinha (leitura
+  exige login/VIP), Nexus Toons (detalhe cifrado, `/api/read` sem
+  confirmação) e GoldenManga BR (site morto, domínio à venda); Manga
+  Livre também está morta (site fechou).
+- Vegitoons/Império: capítulos VIP ou com paywall dão erro claro ao
+  abrir, não lista vazia. Império: se o servidor passar a ignorar o
+  header anti-cifra, as respostas vêm cifradas e a fonte falha — a
+  desencriptação não foi portada. MangaFire: as tabelas do `vrf` podem
+  rodar no servidor; pode aparecer captcha.
+- Downloads offline: o download corre numa coroutine da tela de
+  detalhes — pára se o app fechar a meio (retoma com um toque) e é
+  sequencial (um capítulo de cada vez). Capítulos de novel sem imagens
+  não dão para baixar. A Home continua com secções só de MangaFlix e
+  Manhastro; as fontes novas aparecem na busca "Todas" e na biblioteca
+  via importação.
