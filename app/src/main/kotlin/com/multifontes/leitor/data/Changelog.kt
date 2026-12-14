@@ -19,6 +19,14 @@ data class ChangelogEntry(
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.3.1",
+        points = listOf(
+            "Player próprio no app (ExoPlayer/Media3): quando o vídeo é detetado, toca dentro do app com play/pausa, seek e tela cheia; Arc Player removido",
+            "Se o player do app falhar, volta ao player do site; WebView corrigido (conteúdo misto, cookies de terceiros, base de dados)",
+            "Biblioteca: separação Mangás × Animes com chips Todas | Mangás | Animes, válidos para Favoritos e Histórico"
+        )
+    ),
+    ChangelogEntry(
         version = "1.3.0",
         points = listOf(
             "Corrigido o \"Nenhum capítulo encontrado\": os favoritos do backup agora abrem os capítulos (o id guardado era o caminho do site, não o id da API)",
