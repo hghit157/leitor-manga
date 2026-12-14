@@ -23,6 +23,18 @@ import java.util.zip.GZIPInputStream
 /** Ids de fonte do backup (campo 1 da obra) que o app sabe importar. */
 const val MANGAFLIX_SOURCE_ID: Long = 6813136769153267900L
 const val MANHASTRO_SOURCE_ID: Long = 5123733616022476906L
+const val VEGITOONS_SOURCE_ID: Long = 7104462396017692362L
+const val IMPERIO_BRITANNIA_SOURCE_ID: Long = 7355004027880350247L
+const val MANGAFIRE_SOURCE_ID: Long = 7842137233968841729L
+
+/** Ids de fonte do backup que o app importa (ver as constantes acima). */
+private val IMPORTABLE_SOURCE_IDS: Set<Long> = setOf(
+    MANGAFLIX_SOURCE_ID,
+    MANHASTRO_SOURCE_ID,
+    VEGITOONS_SOURCE_ID,
+    IMPERIO_BRITANNIA_SOURCE_ID,
+    MANGAFIRE_SOURCE_ID,
+)
 
 /**
  * Nome conhecido de algumas fontes que o app NÃO importa, só para exibir
@@ -42,7 +54,7 @@ data class TachibkChapterInfo(
     val read: Boolean
 )
 
-/** Uma obra de fonte conhecida (MangaFlix ou Manhastro) encontrada no backup. */
+/** Uma obra de fonte conhecida (MangaFlix, Manhastro, Vegitoons, Império da Britânia ou MangaFire) encontrada no backup. */
 data class TachibkWork(
     val title: String,
     val sourceId: Long,
@@ -68,7 +80,7 @@ data class SkippedWork(
 /** Resultado do parse de um .tachibk. */
 data class TachibkParseResult(
     val totalEntries: Int,
-    /** Obras de MangaFlix/Manhastro, prontas para virar favoritos + progresso. */
+    /** Obras de fontes importáveis, prontas para virar favoritos + progresso. */
     val works: List<TachibkWork>,
     /** Obras de outras fontes, que não entram na biblioteca. */
     val skipped: List<SkippedWork>,
@@ -123,8 +135,12 @@ object TachibkImporter {
 
     private fun parseProtobuf(raw: ByteArray): TachibkParseResult {
         val categories = mutableMapOf<Long, String>()
-        val works = mutableListOf<TachibkWork>()
-        val skipped = mutableListOf<SkippedWork>()
+        // As categorias (campo 2) vêm DEPOIS das obras (campo 1) no ficheiro
+        // — no backup real, as 5 categorias aparecem só depois das 2.664
+        // obras. Por isso as obras são guardadas em bruto na 1ª passagem
+        // e só parseadas depois de o mapa de categorias estar completo;
+        // antes disto, TachibkWork.categories vinha sempre vazio.
+        val workPayloads = mutableListOf<ByteArray>()
         var totalEntries = 0
 
         for (field in parseFields(raw, 0, raw.size)) {
@@ -142,15 +158,21 @@ object TachibkImporter {
                     }
                     if (id != null && name != null) categories[id] = name
                 }
-                // Obra.
+                // Obra: guarda para a 2ª passagem.
                 1 -> {
                     val payload = field.bytes ?: continue
                     totalEntries++
-                    parseWork(payload, categories).let { (work, skip) ->
-                        if (work != null) works.add(work) else if (skip != null) skipped.add(skip)
-                    }
+                    workPayloads.add(payload)
                 }
                 // Qualquer outro campo de topo é ignorado.
+            }
+        }
+
+        val works = mutableListOf<TachibkWork>()
+        val skipped = mutableListOf<SkippedWork>()
+        for (payload in workPayloads) {
+            parseWork(payload, categories).let { (work, skip) ->
+                if (work != null) works.add(work) else if (skip != null) skipped.add(skip)
             }
         }
         return TachibkParseResult(totalEntries, works, skipped, categories, null)
@@ -197,7 +219,7 @@ object TachibkImporter {
 
         if (title.isBlank()) return null to null
         val src = sourceId ?: 0L
-        return if (src == MANGAFLIX_SOURCE_ID || src == MANHASTRO_SOURCE_ID) {
+        return if (src in IMPORTABLE_SOURCE_IDS) {
             TachibkWork(
                 title = title,
                 sourceId = src,

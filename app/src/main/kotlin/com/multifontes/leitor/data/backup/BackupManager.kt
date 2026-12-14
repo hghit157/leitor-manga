@@ -65,7 +65,10 @@ data class BackupHistory(
     val title: String,
     val coverUrl: String?,
     val lastChapterName: String?,
-    val updatedAt: Long
+    val updatedAt: Long,
+    // 1.2.0: URL da página de detalhes (tracker/histórico reabrirem a obra).
+    // Tem default para backups antigos (1.1.0) continuarem a ler.
+    val detailUrl: String = ""
 )
 
 /** Resumo de uma restauração de backup JSON (merge). */
@@ -107,7 +110,7 @@ class BackupManager(private val repository: LibraryRepository) {
             )
         }
         val history = repository.history().first().map {
-            BackupHistory(it.workKey, it.source, it.title, it.coverUrl, it.lastChapterName, it.updatedAt)
+            BackupHistory(it.workKey, it.source, it.title, it.coverUrl, it.lastChapterName, it.updatedAt, it.detailUrl)
         }
         return json.encodeToString(
             LeitorBackup(
@@ -219,10 +222,11 @@ class BackupManager(private val repository: LibraryRepository) {
     }
 
     /**
-     * Importa um .tachibk: obras de MangaFlix/Manhastro entram como
-     * favoritos + progresso (último capítulo lido); obras de outras
-     * fontes vão para [TachibkImportSummary.skipped]. Merge: obras que
-     * já são favoritas não são duplicadas.
+     * Importa um .tachibk: obras de MangaFlix, Manhastro, Vegitoons,
+     * Império da Britânia e MangaFire entram como favoritos + progresso
+     * (último capítulo lido); obras de outras fontes vão para
+     * [TachibkImportSummary.skipped]. Merge: obras que já são favoritas
+     * não são duplicadas.
      */
     suspend fun importTachibk(bytes: ByteArray): TachibkImportSummary {
         val parsed = TachibkImporter.parse(bytes)
@@ -234,6 +238,9 @@ class BackupManager(private val repository: LibraryRepository) {
             val source = when (work.sourceId) {
                 MANGAFLIX_SOURCE_ID -> SourceId.MANGAFLIX
                 MANHASTRO_SOURCE_ID -> SourceId.MANHASTRO
+                VEGITOONS_SOURCE_ID -> SourceId.VEGITOONS
+                IMPERIO_BRITANNIA_SOURCE_ID -> SourceId.IMPERIO_BRITANNIA
+                MANGAFIRE_SOURCE_ID -> SourceId.MANGAFIRE
                 else -> continue
             }
             val appWork = Work(
@@ -302,7 +309,7 @@ class BackupManager(private val repository: LibraryRepository) {
         description = "",
         genres = emptyList(),
         status = "",
-        detailUrl = "",
+        detailUrl = detailUrl,
         extraInfo = ""
     )
 }
