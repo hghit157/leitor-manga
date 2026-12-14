@@ -47,6 +47,36 @@ data class HistoryEntity(
     val title: String,
     val coverUrl: String?,
     val lastChapterName: String?,
+    /** URL da página de detalhes (para reabrir a obra a partir do histórico/tracker). 1.2.0. */
+    val detailUrl: String = "",
     /** Última leitura, em milissegundos desde a época Unix. */
     val updatedAt: Long
+)
+
+/**
+ * Capítulo baixado para leitura offline (1.2.0).
+ * As imagens ficam no armazenamento interno privado do app, em
+ * `files/downloads/<fonte>/<obraId>/<capituloId>/001.jpg, 002.jpg...`
+ * (ver [com.multifontes.leitor.data.downloads.DownloadManager]); esta
+ * tabela só guarda o registo — sem ela o leitor não sabe que o capítulo
+ * está completo no disco.
+ * A chave primária é o chapterKey: "$workKey:${chapter.id}".
+ */
+@Entity(tableName = "downloads")
+data class DownloadedChapterEntity(
+    @PrimaryKey val chapterKey: String,
+    val workKey: String,
+    val source: String,
+    val workId: String,
+    /** Título da obra (desnormalizado, para a gestão de downloads mostrar o nome sem ir à rede). */
+    val workTitle: String,
+    val chapterId: String,
+    val chapterNumber: Float,
+    val chapterName: String,
+    /** Nº de páginas guardadas no disco. */
+    val pageCount: Int,
+    /** Tamanho total das imagens, em bytes. */
+    val sizeBytes: Long,
+    /** Momento do download, em milissegundos desde a época Unix. */
+    val downloadedAt: Long
 )

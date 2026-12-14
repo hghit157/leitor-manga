@@ -52,4 +52,42 @@ interface LibraryDao {
 
     @Query("DELETE FROM history WHERE workKey = :workKey")
     suspend fun deleteHistory(workKey: String)
+
+    // ---------- Downloads offline (1.2.0) ----------
+
+    /** Todos os capítulos baixados, do mais recente ao mais antigo. */
+    @Query("SELECT * FROM downloads ORDER BY downloadedAt DESC")
+    fun downloads(): Flow<List<DownloadedChapterEntity>>
+
+    /** Chaves dos capítulos baixados de uma obra (para o selo "Baixado" e o filtro "Só baixados"). */
+    @Query("SELECT chapterKey FROM downloads WHERE workKey = :workKey")
+    fun downloadedChapterKeys(workKey: String): Flow<List<String>>
+
+    /** Obras com pelo menos um capítulo baixado (para o filtro "Só baixados" da Biblioteca). */
+    @Query("SELECT DISTINCT workKey FROM downloads")
+    fun downloadedWorkKeys(): Flow<List<String>>
+
+    /** true quando o capítulo já está baixado. */
+    @Query("SELECT EXISTS(SELECT 1 FROM downloads WHERE chapterKey = :chapterKey)")
+    suspend fun isDownloaded(chapterKey: String): Boolean
+
+    /** Registo de um capítulo baixado, ou null se não estiver baixado. */
+    @Query("SELECT * FROM downloads WHERE chapterKey = :chapterKey")
+    suspend fun getDownload(chapterKey: String): DownloadedChapterEntity?
+
+    /** Espaço total ocupado pelos downloads, em bytes. */
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM downloads")
+    fun totalDownloadSize(): Flow<Long>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDownload(download: DownloadedChapterEntity)
+
+    @Query("DELETE FROM downloads WHERE chapterKey = :chapterKey")
+    suspend fun deleteDownload(chapterKey: String)
+
+    @Query("DELETE FROM downloads WHERE workKey = :workKey")
+    suspend fun deleteDownloadsForWork(workKey: String)
+
+    @Query("DELETE FROM downloads")
+    suspend fun deleteAllDownloads()
 }

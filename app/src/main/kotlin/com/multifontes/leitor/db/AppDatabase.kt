@@ -2,14 +2,48 @@ package com.multifontes.leitor.db
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Banco de dados local do app (Room), versão 1.
- * Tabelas: favorites, progress e history.
+ * Banco de dados local do app (Room), versão 3.
+ * Tabelas: favorites, progress, history e downloads.
+ *
+ * v2 (1.2.0): history.detailUrl — a URL da página de detalhes, para o
+ * tracker de animes e o "Continuar lendo" reabrirem a obra. Migração sem
+ * perda de dados (a coluna nova nasce vazia para as linhas antigas).
+ * v3 (1.2.0): tabela downloads — registo dos capítulos baixados para
+ * leitura offline (as imagens ficam em files/downloads/...).
  */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE history ADD COLUMN detailUrl TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `downloads` (" +
+                "`chapterKey` TEXT NOT NULL, " +
+                "`workKey` TEXT NOT NULL, " +
+                "`source` TEXT NOT NULL, " +
+                "`workId` TEXT NOT NULL, " +
+                "`workTitle` TEXT NOT NULL, " +
+                "`chapterId` TEXT NOT NULL, " +
+                "`chapterNumber` REAL NOT NULL, " +
+                "`chapterName` TEXT NOT NULL, " +
+                "`pageCount` INTEGER NOT NULL, " +
+                "`sizeBytes` INTEGER NOT NULL, " +
+                "`downloadedAt` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`chapterKey`))"
+        )
+    }
+}
+
 @Database(
-    entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class],
-    version = 1,
+    entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class, DownloadedChapterEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
