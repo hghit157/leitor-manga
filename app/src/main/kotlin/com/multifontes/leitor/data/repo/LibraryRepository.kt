@@ -1,10 +1,12 @@
 package com.multifontes.leitor.data.repo
 
+import com.multifontes.leitor.db.DownloadedChapterEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
 import com.multifontes.leitor.db.LibraryDao
 import com.multifontes.leitor.db.ProgressEntity
 import com.multifontes.leitor.model.Chapter
+import com.multifontes.leitor.model.Episode
 import com.multifontes.leitor.model.Work
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -80,6 +82,7 @@ class LibraryRepository(private val dao: LibraryDao) {
                 title = work.title,
                 coverUrl = work.coverUrl,
                 lastChapterName = chapter.name,
+                detailUrl = work.detailUrl,
                 updatedAt = now
             )
         )
@@ -88,6 +91,81 @@ class LibraryRepository(private val dao: LibraryDao) {
     /** Progresso mais recente de uma obra, ou null se ela nunca foi lida. */
     suspend fun getProgress(workKey: String): ProgressEntity? = dao.getProgress(workKey)
 
+    /**
+     * Salva o progresso de anime: o episódio assistido (chave única por obra,
+     * "$workKey:ep", para o tracker de episódios com +/− não duplicar linhas).
+     * pageIndex fica 0 — para anime o que conta é chapterNumber (episódio)
+     * e totalPages (total de episódios conhecido).
+     */
+    suspend fun saveEpisodeProgress(work: Work, episode: Episode, totalEpisodes: Int) {
+        saveEpisodeNumber(work, episode, episode.number, totalEpisodes)
+    }
+
+    /**
+     * Ajusta o episódio assistido de um anime (botões +/− do tracker), sem
+     * precisar da lista de episódios: guarda só o número do episódio.
+     */
+    suspend fun setEpisodeNumber(work: Work, episodeNumber: Float, totalEpisodes: Int) {
+        val episode = Episode(
+            id = "ep:${episodeNumber.toInt()}",
+            workId = work.id,
+            number = episodeNumber,
+            name = "Episódio ${episodeNumber.toInt()}",
+            dateMillis = 0L,
+            pageUrl = "",
+        )
+        saveEpisodeNumber(work, episode, episodeNumber, totalEpisodes)
+    }
+
+    private suspend fun saveEpisodeNumber(
+        work: Work,
+        episode: Episode,
+        episodeNumber: Float,
+        totalEpisodes: Int,
+    ) {
+        val workKey = "${work.source.name}:${work.id}"
+        val now = System.currentTimeMillis()
+        dao.upsertProgress(
+            ProgressEntity(
+                chapterKey = "$workKey:ep",
+                workKey = workKey,
+                source = work.source.name,
+                chapterId = episode.id,
+                chapterNumber = episodeNumber,
+                chapterName = episode.name.ifBlank { "Episódio ${episodeNumber.toInt()}" },
+                pageIndex = 0,
+                totalPages = totalEpisodes.coerceAtLeast(0),
+                updatedAt = now
+            )
+        )
+        dao.upsertHistory(
+            HistoryEntity(
+                workKey = workKey,
+                source = work.source.name,
+                title = work.title,
+                coverUrl = work.coverUrl,
+                lastChapterName = "Episódio ${episodeNumber.toInt()}",
+                detailUrl = work.detailUrl,
+                updatedAt = now
+            )
+        )
+    }
+
     /** Histórico de leitura, da obra lida mais recentemente à mais antiga. */
     fun history(): Flow<List<HistoryEntity>> = dao.history()
+
+    // ---------- Downloads offline (1.2.0) ----------
+
+    /** Todos os capítulos baixados, do mais recente ao mais antigo. */
+    fun downloads(): Flow<List<DownloadedChapterEntity>> = dao.downloads()
+
+    /** Chaves dos capítulos baixados de uma obra (selo "Baixado" na DetailsScreen). */
+    fun downloadedChapterKeys(workKey: String): Flow<List<String>> =
+        dao.downloadedChapterKeys(workKey)
+
+    /** Obras com pelo menos um capítulo baixado (filtro "Só baixados" da Biblioteca). */
+    fun downloadedWorkKeys(): Flow<List<String>> = dao.downloadedWorkKeys()
+
+    /** Espaço total ocupado pelos downloads, em bytes (gestão em Ajustes). */
+    fun totalDownloadSize(): Flow<Long> = dao.totalDownloadSize()
 }
