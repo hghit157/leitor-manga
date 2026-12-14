@@ -19,6 +19,17 @@ data class ChangelogEntry(
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.3.4",
+        points = listOf(
+            "Biblioteca: as categorias próprias agora são uma linha compacta de abas com contagem, estilo Komikku — a grade de mangás começa logo abaixo do cabeçalho",
+            "Biblioteca: ordenação, filtro de estado e géneros passam para uma secção \"Filtros\" recolhível (recolhida por defeito); o botão mostra o filtro ativo, ex. \"Filtros · Ação\"",
+            "Corrigido o filtro invisível: o género selecionado na grade agora fica marcado, a linha \"Temas\" rola até ele e ele aparece sempre na lista — nunca mais \"10 a mostrar\" sem nenhum chip marcado",
+            "Detalhes: os chips de género agora abrem a Biblioteca filtrada por esse género",
+            "Histórico agrupado por dia (\"Hoje\", \"Ontem\" ou a data), como no Komikku",
+            "Ajustes: \"Preto absoluto\" (fundo totalmente preto no tema escuro) e espaço livre no aparelho em Downloads"
+        )
+    ),
+    ChangelogEntry(
         version = "1.3.3",
         points = listOf(
             "Biblioteca: grade de géneros nos mangás (\"Temas\" e \"Categorias\"), igual à da aba Anime; tocar num género filtra os favoritos e tocar outra vez volta a \"Todos\"",
