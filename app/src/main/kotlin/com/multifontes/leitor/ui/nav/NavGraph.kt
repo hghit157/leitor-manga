@@ -1,5 +1,6 @@
 package com.multifontes.leitor.ui.nav
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Home
@@ -13,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -94,7 +96,7 @@ fun NavGraph(navController: NavHostController, repository: LibraryRepository) {
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
-            modifier = androidx.compose.foundation.layout.padding(padding)
+            modifier = Modifier.padding(padding)
         ) {
             composable(Routes.HOME) { HomeScreen(navController = navController, repository = repository) }
             composable(Routes.SEARCH) { SearchScreen(navController = navController) }
