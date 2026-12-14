@@ -1,10 +1,184 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
+## Novidades da 1.3.4 (14/12/2026, tarde)
+
+> Estado em 14/12/2026 (~14:30): **1.3.4 CÓDIGO PRONTO — A PUBLICAR**
+> (ainda não publicada no repo, sem build do Actions). Pedido pelo
+> usuário depois de testar a 1.3.3, com um vídeo do Komikku Stable
+> 1.14.2 como referência de layout e configurações. Queixa principal:
+> as secções da Biblioteca ocupavam a tela quase toda antes da grade
+> de mangás começar. Ideia marcada por ele no fim do vídeo (seta
+> vermelha): os chips de género nos detalhes de um mangá.
+>
+> **A. Categorias compactas na Biblioteca:** as categorias próprias
+> passam a ser UMA linha de abas estilo Komikku
+> (`ScrollableTabRow`, "Todas (272)", cada categoria com contagem,
+> "Sem categoria (272)", rolagem horizontal, "+" para Gerir) e a
+> ordenação + filtro de estado + géneros passam para uma secção
+> "Filtros" recolhível (recolhida por defeito, estado guardado em
+> `KEY_FILTERS_EXPANDED`), aberta pelo botão "Filtros" numa barra
+> compacta (ordenação + Filtros + grade/lista). Antes da grade só
+> ficam: título + contagem, chips Mangás|Animes, tabs
+> Favoritos/Histórico, abas de categoria e a barra — 5 linhas
+> compactas em vez da pilha de ~9 blocos (chips de categoria + Temas
+> + grade Categorias de 3 linhas + ordenação + filtros). Nenhuma
+> capacidade de filtro se perde (tipo, categoria própria, género,
+> estado, ordenação) e as categorias em si não mudam (criar/renomear/
+> apagar/atribuir iguais à 1.3.2).
+>
+> **B. Filtro invisível corrigido (achado no vídeo de teste da
+> 1.3.3):** a biblioteca ficava em "10 a mostrar" sem nenhum chip
+> marcado. Três redes de segurança: (1) os botões da grade
+> "Categorias" mostram o estado selecionado (fundo
+> `secondaryContainer`); (2) o género selecionado está sempre na
+> lista — `displayGenres` acrescenta-o aos 12 mais frequentes quando
+> ele cai fora (a lista muda à medida que o backfill preenche
+> géneros); (3) a linha "Temas" rola até ao género selecionado
+> quando o painel abre (`LazyListState.scrollToItem`) e o botão da
+> barra mostra o filtro ativo ("Filtros · Ação"). O estado "filtro
+> ativo sem nenhum chip marcado" é agora impossível.
+>
+> **C. Chips de género tocáveis nos detalhes:** os `AssistChip`s dos
+> detalhes (antes com `onClick = {}`, sem ação) abrem a Biblioteca
+> filtrada por esse género — gravam o género nas preferências da
+> Biblioteca (`KEY_GENRE`, `KEY_FILTERS_EXPANDED = true`) e em
+> `WorkStore.pendingLibraryGenre`; a LibraryScreen aplica-o por cima
+> do estado restaurado (`LaunchedEffect`) e abre a secção de filtros.
+> A linha de chips passa a ter rolagem horizontal e mostra todos os
+> géneros (antes só os 5 primeiros).
+>
+> **D. Outras ideias do Komikku, só as baratas:** Histórico agrupado
+> por dia ("Hoje", "Ontem" ou dd/MM/yyyy, `stickyHeader`); "Preto
+> absoluto" nas configurações (`SettingsStore.pureBlack`, esquema
+> escuro com fundo/superfícies a preto puro — nota: a imagem de
+> fundo personalizada continua por cima quando definida, o véu fica
+> mais escuro); espaço livre no aparelho em Ajustes → Downloads
+> (`StatFs` na partição de dados). Avaliado e NÃO feito nesta versão
+> (fica para a próxima): ecrã "Atualizações" (precisa de buscar a
+> lista de capítulos de cada favorito e comparar com o último
+> conhecido — infraestrutura nova); ano, títulos alternativos,
+> avaliação e "Sugestões" nos detalhes (o modelo `Work` e as fontes
+> não devolvem esses campos — precisa de trabalho na API de cada
+> fonte); tema baseado na capa (precisa de Palette); "Somente
+> disponíveis offline" (já coberto pelo filtro "Só baixados" da
+> Biblioteca, sem precisar de configuração nova).
+>
+> **Sem migração de banco** (nenhuma coluna nova — a biblioteca,
+> o progresso e o histórico sobrevivem como estão). **Player
+> intocado** por decisão do usuário. Sem fontes novas, sem +18.
+> `HomeScreen.kt:388` atualizado para "Versão 1.3.4".
+>
+> **Compile-check (kotlinc 2.4.21, `~/workspace/.compile-check/`):**
+> todos os ficheiros Kotlin: **2.988 erros, todos em cascata**
+> (AndroidX/Compose/Room/Coil fora do classpath — +133 face aos 2.855
+> da 1.3.3, das novas telas: abas, barra, painel, `stickyHeader`,
+> chips dos detalhes, interruptor e linha de armazenamento);
+> **zero erros de sintaxe, zero erros nos símbolos novos**
+> (`displayGenres`, `filtersExpanded`, `CategoryTabsRow`,
+> `LibraryToolbar`, `LibraryFilterPanel`, `historyDayLabel`,
+> `pendingLibraryGenre`, `openLibraryWithGenre`, `pureBlack`,
+> `pureBlackScheme`, `setPureBlack`, `KEY_FILTERS_EXPANDED`) — as
+> poucas menções a `filtersExpanded`/`pureBlack` no log são a mesma
+> cascata que atinge os símbolos antigos (`selectedGenre`,
+> `keepScreenOn`, `themeMode`, `collectAsState`) quando o Compose
+> falta no classpath. `java.time` (Histórico) e `StatFs`
+> (armazenamento) resolvem — 0 erros. Camada de dados (model + data
+> + db, com stubs Room): **55 erros, zero no código novo** — todos
+> gaps conhecidos do stub (`contentResolver`, `filesDir`,
+> `applicationContext`, `MODE_PRIVATE`,
+> `resources`/`setLocale`/`createConfigurationContext`,
+> `Index`/`autoGenerate` do Room; os da SettingsStore são os mesmos
+> da 1.3.0, só com as linhas deslocadas). **O check apanhou um erro
+> real e foi corrigido:** `CategoryTabsRow` declarava
+> `categoryCounts: Map<Long, Int>`, mas o valor é `Map<Long?, Int>`
+> (`categoryId` é `Long?`) — mudado para `Map<Long?, Int>`,
+> re-check sem esse erro (2.989 → 2.988). Auditoria dos 3 padrões
+> que já falharam o build: (a) `const val` — só literais
+> (`KEY_FILTERS_EXPANDED`, `KEY_PURE_BLACK`, resto igual); (b) smart
+> cast em propriedades delegadas — nenhum: `selectedGenre` e
+> `filtersExpanded` só são lidos para variáveis locais
+> (`activeGenre`, `genre`) ou comparados, e não há `!!` novo;
+> (c) sobrecarga por type erasure — nenhuma: cada função nova existe
+> uma só vez (`CategoryTabsRow`, `CategoryTab`, `LibraryToolbar`,
+> `LibraryFilterPanel`, `historyDayLabel`, `openLibraryWithGenre`,
+> `pureBlackScheme`, `setPureBlack`). **Zero erros reais por
+> resolver.**
+> `.webp` intactos (`alice_full.webp` f71bff42…,
+> `ic_launcher_foreground.webp` 1cdb6d2c…) e fora da lista de upload;
+> zero referências novas a `com.videoplayer.arcplayer`; sem +18 em
+> lado nenhum; nada apagado; `PlayerScreen.kt` intocado.
+
+## Passo a passo para publicar a 1.3.4
+
+1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
+   celular, logado, sem aprovações por arquivo — o mesmo caminho usado
+   na 1.0.0–1.3.3 (o navegador do celular pode estar indisponível; na
+   1.3.1 o upload correu pelo navegador na nuvem, Environment 1, já
+   logado como hghit157 — também serve). **Lista COMPLETA da 1.3.4
+   (12 ficheiros):**
+   `ui/screens/LibraryScreen.kt` (abas de categoria estilo Komikku,
+   barra compacta, secção "Filtros" recolhível, correção do filtro
+   invisível — `displayGenres`, seleção visível na grade, rolagem da
+   linha "Temas", rótulo "Filtros · Género" —, Histórico agrupado por
+   dia, `KEY_FILTERS_EXPANDED`, `LIBRARY_PREFS`/`KEY_GENRE`
+   públicos), `ui/screens/DetailsScreen.kt` (chips de género
+   tocáveis → Biblioteca filtrada), `ui/nav/WorkStore.kt`
+   (`pendingLibraryGenre`), `ui/screens/HomeScreen.kt` ("Versão
+   1.3.4"), `data/settings/SettingsStore.kt` (`pureBlack`),
+   `ui/theme/Theme.kt` (`pureBlackScheme`), `MainActivity.kt` (passa
+   `pureBlack` ao tema), `ui/screens/SettingsScreen.kt` (interruptor
+   "Preto absoluto" + espaço livre em Downloads),
+   `data/Changelog.kt` (entrada 1.3.4), `app/build.gradle.kts`
+   (versionCode 8, versionName "1.3.4"), `README.md`, `STATUS.md`.
+   Os `.kt` ficam em `app/src/main/kotlin/com/multifontes/leitor/`;
+   `build.gradle.kts` existe na raiz E em `app/` — são ficheiros
+   diferentes, subir só o de `app/`.
+   **NÃO subir** `res/drawable/*.webp` (capa e ícone novos do usuário
+   já estão certos no repo), `.local/` (SDK montado à mão, 1,3 GB) nem
+   `STATUS-1.2.0-fontes.md` / `STATUS-1.2.0-player.md` (relatórios
+   locais de pesquisa, ficam fora do repo). Nada apagado, keystore e
+   workflow intactos.
+2. Esperar o Actions ("Build APK") e baixar o artefacto
+   `leitor-debug-apk` (nightly.link:
+   `https://nightly.link/hghit157/leitor-manga/workflows/build-apk.yml/main/leitor-debug-apk.zip`).
+3. Verificar a APK antes de instalar: package
+   `com.multifontes.leitor`, versionName 1.3.4, versionCode 8,
+   assinatura com SHA-256 `B7731E47...F7484F` (a da keystore fixa — usar
+   androguard `APK.get_certificates_der_v2()`, nunca um parser v2
+   manual), tamanho plausível (~20–25 MB). Guardar em
+   `~/workspace/leitor-1.3.4.apk`.
+4. Instalar por cima da 1.3.3 (mesma assinatura, atualiza direto) e
+   testar: (a) confirmar que a biblioteca sobreviveu à atualização —
+   os 272 favoritos, o progresso e o histórico continuam lá (sem
+   migração nesta versão, nada a perder); (b) abrir a Biblioteca →
+   Favoritos: a grade de mangás começa logo abaixo do cabeçalho (só
+   título + contagem, chips Mangás|Animes, tabs, abas de categoria e
+   a barra) — a secção "Filtros" começa recolhida; (c) tocar numa aba
+   de categoria — filtra; tocar no "+" — abre Gerir categorias;
+   (d) tocar em "Filtros" — o painel abre com o filtro de estado e
+   os géneros (Temas + grade Categorias); tocar outra vez — fecha;
+   fechar e reabrir o app — o estado recolhido/expandido continua;
+   (e) tocar num género na grade — a lista filtra, o botão da grade
+   fica marcado E a barra mostra "Filtros · <género>"; tocar no mesmo
+   género outra vez — volta a "Todos"; (f) abrir os detalhes de uma
+   obra e tocar num chip de género — a Biblioteca abre filtrada por
+   esse género com o painel expandido; (g) abrir a aba Histórico —
+   agrupado por "Hoje"/"Ontem"/data; (h) Ajustes → ligar "Preto
+   absoluto" — o fundo do tema escuro fica preto puro; (i) Ajustes →
+   Downloads — aparece a linha do espaço livre no aparelho.
+5. Avisar o usuário com a APK e os passos de teste. O Arc Player já
+   não é usado nem mencionado (só fica o histórico no Changelog da
+   1.2.0/1.3.0 e um comentário no PlayerScreen).
+
 ## Novidades da 1.3.3 (14/12/2026, tarde)
 
-> Estado em 14/12/2026 (~12:40): **1.3.3 PRONTA PARA PUBLICAR** —
-> código local revisto e integrado (11 ficheiros, ver lista abaixo), sem
-> push. Item único, pedido pelo usuário depois de testar a 1.3.2: a
+> Estado em 14/12/2026 (~12:45): **1.3.3 ENTREGUE** — publicada no
+> repo (12 ficheiros, 6 commits), build do Actions passou (run
+> 49337960250, commit 1edcfac), APK verificada e entregue ao usuário
+> (`~/workspace/leitor-1.3.3.apk`, 22,8 MB, versionCode 7,
+> versionName 1.3.3, assinatura B7731E47…F7484F, drawables conferidos
+> dentro da APK: capa e ícone são a imagem nova do usuário).
+> Item único, pedido pelo usuário depois de testar a 1.3.2: a
 > **grade de géneros (Temas + Categorias) na Biblioteca, aba
 > Favoritos**, espelhando a aba Anime — os 12 géneros mais frequentes
 > dos favoritos do tipo selecionado (chips "Temas" + grade "Categorias"
