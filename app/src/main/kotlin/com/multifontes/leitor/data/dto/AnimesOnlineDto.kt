@@ -50,6 +50,12 @@ class WpEpisodeMetaBoxDto(
     val ero_episodetitle: String? = null,
     val ero_seri: String? = null,
     val ero_subepisode: String? = null,
+    // Embeds do player ([prime id='...'] / [embed id='...']).
+    // Verificado ao vivo em 14/12/2026 (ep. 62512): URLs anidrive.click/token/<token>,
+    // a página do player — não é o ficheiro de vídeo direto. O link direto
+    // (.m3u8/.mp4) só aparece em runtime, dentro do player, e é capturado
+    // no PlayerScreen via shouldInterceptRequest do WebView.
+    val ero_embed: List<String> = emptyList(),
 )
 
 @Serializable
