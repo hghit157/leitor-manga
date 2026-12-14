@@ -1,4 +1,4 @@
-// Modelos da camada de dados do app Leitor.
+// Modelos da camada de dados do app Otaku Life.
 // Contratos usados pela UI (Home/Search/Details/Library/Anime/Reader/Player),
 // pelo WorkStore e pelo LibraryRepository — não mudar nomes nem tipos
 // sem atualizar esses arquivos.
@@ -9,6 +9,8 @@ enum class SourceId {
     MANGAFLIX,
     MANHASTRO,
     ANIME,
+    /** AnimeFire (1.3.5): segunda fonte de anime, com player nativo via API interna. */
+    ANIMEFIRE,
     VEGITOONS,
     IMPERIO_BRITANNIA,
     MANGAFIRE,
@@ -57,4 +59,6 @@ data class Episode(
     val pageUrl: String,
     /** URL da página do player (embed anidrive.click/token/...) vinda do meta_box.ero_embed; null quando o site não a devolve. */
     val embedUrl: String? = null,
+    /** Id opaco do episódio para a API de playback (AnimeFire: GET /episode/{playbackRef}); null nas fontes sem playback por API. */
+    val playbackRef: String? = null,
 )
