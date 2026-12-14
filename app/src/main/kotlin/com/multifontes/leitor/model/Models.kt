@@ -8,7 +8,10 @@ package com.multifontes.leitor.model
 enum class SourceId {
     MANGAFLIX,
     MANHASTRO,
-    ANIME;
+    ANIME,
+    VEGITOONS,
+    IMPERIO_BRITANNIA,
+    MANGAFIRE;
 
     companion object {
         /** Converte o nome guardado no Room; cai para MANGAFLIX se for inválido. */
@@ -48,4 +51,6 @@ data class Episode(
     val name: String,
     val dateMillis: Long,
     val pageUrl: String,
+    /** URL da página do player (embed anidrive.click/token/...) vinda do meta_box.ero_embed; null quando o site não a devolve. */
+    val embedUrl: String? = null,
 )
