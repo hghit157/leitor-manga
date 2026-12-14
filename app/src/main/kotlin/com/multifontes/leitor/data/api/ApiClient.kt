@@ -1,0 +1,79 @@
+// Cliente HTTP partilhado pelas 3 fontes + utilidades de data.
+// As APIs respondem JSON direto, sem login — igual às fontes da extensão,
+// de onde vêm os endpoints (ver os ficheiros MangaFlixApi/ManhastroApi/
+// AnimesOnlineApi e os cabeçalhos das fontes em
+// ~/workspace/manga-extensao-komikku/).
+package com.multifontes.leitor.data.api
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+
+object ApiClient {
+
+    val json = Json { ignoreUnknownKeys = true }
+
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+
+    /** GET simples; lança Exception em HTTP de erro (a UI mostra "tentar de novo"). */
+    suspend fun getJson(url: String): String = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw Exception("HTTP ${response.code} em $url")
+            response.body?.string().orEmpty()
+        }
+    }
+
+    /** "2025-12-24T00:00:00.000Z" -> millis (UTC); 0 se vazio/inválido. */
+    fun parseIsoDate(iso: String?): Long {
+        if (iso.isNullOrBlank()) return 0L
+        return try {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ENGLISH).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(iso)?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /** "2025-12-28 13:21:24" -> millis (lido como UTC); 0 se vazio/inválido. */
+    fun parseDateTime(raw: String?): Long {
+        if (raw.isNullOrBlank()) return 0L
+        return try {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(raw)?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /** "2026-02-06T00:00:00" (hora do site, -03:00) -> millis; 0 se vazio/inválido. */
+    fun parseWpDate(raw: String?): Long {
+        if (raw.isNullOrBlank()) return 0L
+        return try {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ENGLISH).apply {
+                timeZone = TimeZone.getTimeZone("America/Sao_Paulo")
+            }.parse(raw)?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+}

@@ -1,0 +1,140 @@
+// Manhastro — https://manhastro.net
+// API PRÓPRIA DO SITE (SPA React), VERIFICADA AO VIVO em 13/12/2026
+// (sem login, sem bloqueio — a API responde direto):
+//   Base: https://api.manhastro.net
+//   Popular:  GET /rank/mensal/all (20 obras)
+//   Últimos:  GET /lancamentos/all (obras com capítulo recente)
+//   Busca:    GET /dados?page={p}&limit=50&nome={q}
+//   Detalhe:  GET /dados?manga_id={id}&page=1&limit=1
+//   Capítulos: GET /dados/{mangaId} (lista completa, NÃO ordenada — ordenar aqui)
+//   Páginas:  GET /paginas/{capituloId} -> {baseUrl}/{hash}/{ficheiro}
+//             Se data.text == true, o capítulo é NOVEL (só texto) e não
+//             tem imagens — lança erro nesse caso.
+//   Capas: campo imagem/capa sem esquema — prefixar https:// e trocar
+//   host .manhastro.com -> .manhastro.net (igual ao JS do site).
+// Adaptado da fonte da extensão (mesmos endpoints e campos).
+package com.multifontes.leitor.data.api
+
+import com.multifontes.leitor.data.dto.ManhastroCatalogResponseDto
+import com.multifontes.leitor.data.dto.ManhastroChaptersResponseDto
+import com.multifontes.leitor.data.dto.ManhastroMangaDto
+import com.multifontes.leitor.data.dto.ManhastroPagesResponseDto
+import com.multifontes.leitor.model.Chapter
+import com.multifontes.leitor.model.SourceId
+import com.multifontes.leitor.model.Work
+import java.net.URLEncoder
+import java.util.Locale
+
+class ManhastroApi : MangaSource {
+
+    private val apiUrl = "https://api.manhastro.net"
+    private val siteUrl = "https://manhastro.net"
+
+    override suspend fun popular(page: Int): List<Work> {
+        val result = ApiClient.json.decodeFromString<ManhastroCatalogResponseDto>(
+            ApiClient.getJson("$apiUrl/rank/mensal/all"),
+        )
+        return result.data.map { it.toWork() }
+    }
+
+    override suspend fun latest(page: Int): List<Work> {
+        val result = ApiClient.json.decodeFromString<ManhastroCatalogResponseDto>(
+            ApiClient.getJson("$apiUrl/lancamentos/all"),
+        )
+        val seen = mutableSetOf<Int>()
+        return result.data
+            .filter { seen.add(it.manga_id) }
+            .map { it.toWork() }
+    }
+
+    override suspend fun search(query: String, page: Int): List<Work> {
+        if (query.isBlank()) return latest(page)
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val result = ApiClient.json.decodeFromString<ManhastroCatalogResponseDto>(
+            ApiClient.getJson("$apiUrl/dados?page=$page&limit=50&nome=$encoded"),
+        )
+        return result.data.map { it.toWork() }
+    }
+
+    override suspend fun details(work: Work): Pair<Work, List<Chapter>> {
+        val details = ApiClient.json.decodeFromString<ManhastroCatalogResponseDto>(
+            ApiClient.getJson("$apiUrl/dados?manga_id=${work.id}&page=1&limit=1"),
+        ).data.firstOrNull()
+        val fullWork = if (details != null) {
+            work.copy(
+                title = details.titulo_brasil?.ifBlank { null } ?: details.titulo,
+                coverUrl = coverUrl(details.imagem ?: details.capa),
+                description = details.descricao_brasil?.ifBlank { null } ?: details.descricao.orEmpty(),
+                genres = details.generos,
+                status = mapStatus(details.status),
+                extraInfo = details.qnt_capitulo?.let { "$it capítulos" } ?: "",
+            )
+        } else {
+            work
+        }
+        val chapters = ApiClient.json.decodeFromString<ManhastroChaptersResponseDto>(
+            ApiClient.getJson("$apiUrl/dados/${work.id}"),
+        ).data.map { chapter ->
+            Chapter(
+                id = chapter.capitulo_id.toString(),
+                workId = work.id,
+                source = SourceId.MANHASTRO,
+                number = chapterNumberFrom(chapter.capitulo_nome),
+                name = chapter.capitulo_nome.ifBlank { "Capítulo" },
+                dateMillis = ApiClient.parseDateTime(chapter.capitulo_data),
+            )
+        }.sortedBy { it.number }
+        return fullWork to chapters
+    }
+
+    override suspend fun pages(chapter: Chapter): List<String> {
+        val result = ApiClient.json.decodeFromString<ManhastroPagesResponseDto>(
+            ApiClient.getJson("$apiUrl/paginas/${chapter.id}"),
+        )
+        val data = result.data
+            ?: throw Exception("Manhastro: resposta de páginas vazia (capítulo ${chapter.id})")
+        if (data.text) {
+            throw Exception("Manhastro: capítulo em texto (novel) não suportado")
+        }
+        val pages = data.chapter
+            ?: throw Exception("Manhastro: capítulo sem imagens (capítulo ${chapter.id})")
+        return pages.data.map { file -> "${pages.baseUrl}/${pages.hash}/$file" }
+    }
+
+    private fun ManhastroMangaDto.toWork() = Work(
+        id = manga_id.toString(),
+        source = SourceId.MANHASTRO,
+        title = titulo_brasil?.ifBlank { null } ?: titulo,
+        coverUrl = coverUrl(imagem ?: capa),
+        description = descricao_brasil?.ifBlank { null } ?: descricao.orEmpty(),
+        genres = generos,
+        status = mapStatus(status),
+        detailUrl = "$siteUrl/manga/$manga_id",
+        extraInfo = qnt_capitulo?.let { "$it capítulos" } ?: "",
+    )
+
+    private fun mapStatus(raw: String?): String = when (raw?.lowercase(Locale.ENGLISH)) {
+        "on-going", "ongoing", "em andamento" -> "Em andamento"
+        "end", "completed", "completo", "finalizado" -> "Concluído"
+        "hiatus", "hiato", "pausado" -> "Em hiato"
+        else -> ""
+    }
+
+    /** "temp2.manhastro.com/..." -> "https://temp2.manhastro.net/..." */
+    private fun coverUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        var url = raw.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            url = "https://$url"
+        }
+        return url.replace(".manhastro.com/", ".manhastro.net/")
+    }
+
+    /** "Capitulo 86.5" -> 86.5f; "Capitulo 2" -> 2f; sem número -> 0f. */
+    private fun chapterNumberFrom(name: String): Float {
+        val match = Regex("""\d+(?:[.,]\d+)?""").find(name)?.value
+            ?.replace(',', '.')
+            ?: return 0f
+        return match.toFloatOrNull() ?: 0f
+    }
+}
