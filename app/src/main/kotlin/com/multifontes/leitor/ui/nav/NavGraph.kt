@@ -115,7 +115,7 @@ fun NavGraph(
             composable(Routes.HOME) { HomeScreen(navController = navController, repository = repository) }
             composable(Routes.SEARCH) { SearchScreen(navController = navController) }
             composable(Routes.LIBRARY) { LibraryScreen(navController = navController, repository = repository) }
-            composable(Routes.ANIME) { AnimeScreen(navController = navController) }
+            composable(Routes.ANIME) { AnimeScreen(navController = navController, repository = repository) }
             composable(Routes.DETAILS) { DetailsScreen(navController = navController, repository = repository) }
             composable(Routes.READER) {
                 ReaderScreen(
@@ -124,7 +124,7 @@ fun NavGraph(
                     settingsStore = settingsStore,
                 )
             }
-            composable(Routes.PLAYER) { PlayerScreen(navController = navController) }
+            composable(Routes.PLAYER) { PlayerScreen(navController = navController, repository = repository) }
             composable(Routes.SETTINGS) {
                 SettingsScreen(navController = navController, settingsStore = settingsStore)
             }
