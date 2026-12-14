@@ -36,6 +36,14 @@ interface LibraryDao {
     @Query("UPDATE favorites SET coverUrl = :coverUrl WHERE workKey = :workKey AND coverUrl IS NULL")
     suspend fun updateFavoriteCover(workKey: String, coverUrl: String)
 
+    /**
+     * Géneros de um favorito (1.3.3): só grava quando a lista não está
+     * vazia — nunca apaga géneros já guardados com uma lista vazia
+     * (ex.: GoldenManga devolve sempre lista vazia).
+     */
+    @Query("UPDATE favorites SET genres = :genres WHERE workKey = :workKey AND :genres <> ''")
+    suspend fun updateFavoriteGenres(workKey: String, genres: String)
+
     // ---------- Categorias próprias da Biblioteca (1.3.2) ----------
 
     /** Todas as categorias criadas pelo usuário, por ordem alfabética. */

@@ -6,7 +6,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Banco de dados local do app (Room), versão 5.
+ * Banco de dados local do app (Room), versão 6.
  * Tabelas: favorites, progress, history, downloads e categories.
  *
  * v2 (1.2.0): history.detailUrl — a URL da página de detalhes, para o
@@ -22,6 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * da Biblioteca (criar/renomear/apagar, como no Komikku). Os favoritos
  * antigos nascem sem categoria (null); apagar uma categoria só limpa a
  * ligação, nunca apaga obras.
+ * v6 (1.3.3): favorites.genres — géneros da obra guardados para a grade
+ * "Categorias" da Biblioteca. Nasce vazio para os favoritos antigos e é
+ * preenchido quando a obra é favoritada, quando os detalhes são abertos
+ * ou pelo preenchimento em segundo plano da Biblioteca.
  */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -69,9 +73,15 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE favorites ADD COLUMN genres TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 @Database(
     entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class, DownloadedChapterEntity::class, CategoryEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

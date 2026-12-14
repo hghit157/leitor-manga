@@ -34,9 +34,35 @@ data class FavoriteEntity(
     val totalChapters: Int = 0,
     /** Categoria própria da Biblioteca (1.3.2): id em `categories`, null = "Sem categoria". */
     val categoryId: Long? = null,
+    /**
+     * Géneros da obra (1.3.3): nomes separados por [GENRE_SEPARATOR].
+     * Guardados para a grade "Categorias" da Biblioteca filtrar sem ir à
+     * rede. Nascem vazios para os favoritos antigos e são preenchidos
+     * quando a obra é favoritada (a lista já traz géneros), quando os
+     * detalhes são abertos, ou pelo preenchimento em segundo plano da
+     * Biblioteca. O backup .tachibk não guarda géneros.
+     */
+    val genres: String = "",
     /** Momento em que a obra foi favoritada, em milissegundos desde a época Unix. */
     val addedAt: Long
 )
+
+/**
+ * Separador dos géneros guardados em [FavoriteEntity.genres]: U+001F
+ * (separador de unidade) nunca aparece num nome de género.
+ */
+const val GENRE_SEPARATOR = "\u001f"
+
+/** Codifica uma lista de géneros para guardar em [FavoriteEntity.genres]. */
+fun List<String>.toGenreString(): String =
+    map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(GENRE_SEPARATOR)
+
+/** Decodifica os géneros guardados em [FavoriteEntity.genres]. */
+fun String.toGenreList(): List<String> =
+    split(GENRE_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
+
+/** Géneros de um favorito, como lista (vazia quando ainda não foram guardados). */
+fun FavoriteEntity.genreList(): List<String> = genres.toGenreList()
 
 /**
  * Posição de leitura em um capítulo.
