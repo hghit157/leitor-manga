@@ -1,6 +1,7 @@
 package com.multifontes.leitor.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -16,21 +17,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -58,8 +65,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
@@ -82,15 +91,25 @@ import com.multifontes.leitor.ui.nav.Routes
 import com.multifontes.leitor.ui.nav.WorkStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
-private const val LIBRARY_PREFS = "library_prefs"
+/**
+ * Preferências da Biblioteca. Públicas (não private): a DetailsScreen
+ * (1.3.4) grava o género aqui quando se toca num chip de género nos
+ * detalhes, para a Biblioteca abrir já filtrada por ele.
+ */
+const val LIBRARY_PREFS = "library_prefs"
 private const val KEY_SORT = "sort"
 private const val KEY_FILTER = "filter"
 private const val KEY_GRID = "grid"
 private const val KEY_KIND = "kind"
 private const val KEY_CATEGORY = "category"
 /** Género selecionado na grade "Categorias" (1.3.3); null = "Todos". */
-private const val KEY_GENRE = "genre"
+const val KEY_GENRE = "genre"
+/** Secção "Filtros" da Biblioteca expandida (1.3.4); recolhida por defeito. */
+const val KEY_FILTERS_EXPANDED = "filters_expanded"
 
 /** Filtro de categoria própria: todas as categorias. */
 private const val CATEGORY_ALL = -2L
@@ -148,6 +167,20 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val genreViewModel: LibraryGenreViewModel = viewModel(factory = genreFactory)
     LaunchedEffect(favorites) { genreViewModel.backfillGenres(favorites) }
 
+    // Género pedido a partir dos detalhes (1.3.4): a DetailsScreen
+    // grava-o nas preferências e no WorkStore e navega para aqui;
+    // aplica-se por cima do estado restaurado e abre-se a secção de
+    // filtros, para o filtro ativo ficar visível logo.
+    val pendingGenre = WorkStore.pendingLibraryGenre
+    LaunchedEffect(pendingGenre) {
+        if (pendingGenre != null) {
+            WorkStore.pendingLibraryGenre = null
+            selectedGenre = pendingGenre
+            filtersExpanded = true
+            savePrefs()
+        }
+    }
+
     // Preferências da biblioteca (ordenação, filtro e grade/lista), sem nova dependência.
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE) }
@@ -181,6 +214,11 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // Género selecionado na grade "Categorias" (1.3.3): null = "Todos".
     // Guardado nas preferências como os outros filtros da Biblioteca.
     var selectedGenre by remember { mutableStateOf(prefs.getString(KEY_GENRE, null)) }
+    // Secção "Filtros" recolhível (1.3.4): recolhida por defeito — era
+    // ela (Temas + grade Categorias + controlos) que ocupava a tela
+    // quase toda antes da grade de mangás começar. Guardada nas
+    // preferências, como os outros estados da Biblioteca.
+    var filtersExpanded by remember { mutableStateOf(prefs.getBoolean(KEY_FILTERS_EXPANDED, false)) }
 
     // Diálogos de categorias (1.3.2): gerir (criar/renomear/apagar),
     // renomear, confirmar apagar e atribuir categoria a uma obra.
@@ -198,6 +236,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             .putString(KEY_KIND, kind.name)
             .putLong(KEY_CATEGORY, categoryFilter)
             .putString(KEY_GENRE, selectedGenre)
+            .putBoolean(KEY_FILTERS_EXPANDED, filtersExpanded)
             .apply()
     }
 
@@ -227,6 +266,29 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             .entries.sortedByDescending { it.value }
             .take(12).map { it.key }
     }
+    // O género selecionado aparece SEMPRE na lista (1.3.4, correção do
+    // "filtro invisível" da 1.3.3): a lista dos 12 mais frequentes muda
+    // à medida que os géneros são preenchidos em segundo plano, e o
+    // género escolhido podia cair fora dela — a lista ficava filtrada
+    // sem nenhum chip marcado. Sem isto, "10 a mostrar sem chip
+    // selecionado" voltava a acontecer.
+    val displayGenres = remember(libraryGenres, selectedGenre) {
+        val genre = selectedGenre
+        if (genre != null && genre !in libraryGenres) libraryGenres + genre else libraryGenres
+    }
+    // Estado da linha "Temas": quando a secção de filtros abre com um
+    // género selecionado, rola até ele (1.3.4) — sem isto o chip
+    // selecionado podia ficar fora da tela, à direita da linha.
+    val genreRowState = rememberLazyListState()
+    LaunchedEffect(filtersExpanded, selectedGenre) {
+        if (filtersExpanded) {
+            val genre = selectedGenre
+            if (genre != null) {
+                val index = displayGenres.indexOf(genre)
+                if (index >= 0) genreRowState.scrollToItem(index + 1)
+            }
+        }
+    }
     // O Histórico respeita a mesma separação Mangás/Animes (1.3.1).
     val visibleHistory = history.filterHistoryKind(kind)
     // Contagens por tipo e por categoria, para os chips (1.3.2).
@@ -253,6 +315,15 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
         }
         else -> "${countLabel(favorites.size)} · " +
             countLabel(visibleHistory.size, "item no histórico", "itens no histórico")
+    }
+    // Rótulo do botão "Filtros" (1.3.4): mostra sempre o filtro ativo
+    // ("Filtros · Ação"), para um género selecionado nunca ficar
+    // invisível — é a segunda rede de segurança do "filtro invisível".
+    val activeGenre = selectedGenre
+    val filtersLabel = when {
+        activeGenre != null -> "Filtros · $activeGenre"
+        filter != LibraryFilter.ALL -> "Filtros · ${filter.label}"
+        else -> "Filtros"
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -317,117 +388,58 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 } else {
                     val visible = visibleFavorites
-                    // Chips das categorias próprias (1.3.2): "Todas" + cada
-                    // categoria com a contagem + "Sem categoria". A categoria
-                    // é um filtro adicional — não substitui Mangás/Animes.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilterChip(
-                            selected = categoryFilter == CATEGORY_ALL,
-                            onClick = { categoryFilter = CATEGORY_ALL; savePrefs() },
-                            label = { Text("Todas (${kindFavorites.size})") }
-                        )
-                        categories.forEach { category ->
-                            FilterChip(
-                                selected = categoryFilter == category.id,
-                                onClick = { categoryFilter = category.id; savePrefs() },
-                                label = { Text("${category.name} (${categoryCounts[category.id] ?: 0})") }
-                            )
-                        }
-                        FilterChip(
-                            selected = categoryFilter == CATEGORY_NONE,
-                            onClick = { categoryFilter = CATEGORY_NONE; savePrefs() },
-                            label = { Text("Sem categoria ($uncategorizedCount)") }
-                        )
-                        TextButton(onClick = {
+                    // Abas de categoria própria estilo Komikku (1.3.4):
+                    // UMA linha compacta de abas com contagem, rolagem
+                    // horizontal — substitui a linha de chips da 1.3.2. A
+                    // categoria continua a ser um filtro adicional, que
+                    // não substitui Mangás/Animes.
+                    CategoryTabsRow(
+                        categories = categories,
+                        categoryCounts = categoryCounts,
+                        uncategorizedCount = uncategorizedCount,
+                        totalCount = kindFavorites.size,
+                        categoryFilter = categoryFilter,
+                        onCategoryChange = { categoryFilter = it; savePrefs() },
+                        onManageClick = {
                             newCategoryName = ""
                             manageCategoriesOpen = true
-                        }) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Gerir")
                         }
-                    }
-                    // Chips de tema e grade de categorias (1.3.3): espelho
-                    // da aba Anime — os 12 géneros mais frequentes dos
-                    // favoritos do tipo selecionado; a grade mostra os 9
-                    // primeiros, 3 por linha. Tocar num género filtra a
-                    // lista por baixo; tocar no género já selecionado
-                    // volta a "Todos". Combina com a categoria própria,
-                    // o filtro e a ordenação. Só aparece quando já há
-                    // géneros guardados (os favoritos importados do
-                    // backup ganham-nos aos poucos, em segundo plano).
-                    if (libraryGenres.isNotEmpty()) {
-                        SectionHeader(title = "Temas")
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            item {
-                                FilterChip(
-                                    selected = selectedGenre == null,
-                                    onClick = { selectedGenre = null; savePrefs() },
-                                    label = { Text("Todos") }
-                                )
-                            }
-                            items(libraryGenres) { genre ->
-                                FilterChip(
-                                    selected = selectedGenre == genre,
-                                    onClick = {
-                                        selectedGenre =
-                                            if (selectedGenre == genre) null else genre
-                                        savePrefs()
-                                    },
-                                    label = { Text(genre) }
-                                )
-                            }
-                        }
-                        SectionHeader(title = "Categorias")
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            libraryGenres.take(9).chunked(3).forEach { row ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    row.forEach { genre ->
-                                        OutlinedButton(
-                                            onClick = {
-                                                selectedGenre =
-                                                    if (selectedGenre == genre) null else genre
-                                                savePrefs()
-                                            },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text(
-                                                text = genre,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    // Completa a linha quando não há 3 géneros.
-                                    repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
-                                }
-                            }
-                        }
-                    }
-                    LibraryControls(
+                    )
+                    // Barra compacta (1.3.4): ordenação + botão "Filtros"
+                    // (mostra o filtro ativo) + grade/lista, numa só linha.
+                    LibraryToolbar(
                         sort = sort,
                         onSortChange = { sort = it; savePrefs() },
-                        filter = filter,
-                        onFilterChange = { filter = it; savePrefs() },
+                        filtersLabel = filtersLabel,
+                        filtersExpanded = filtersExpanded,
+                        onFiltersToggle = { filtersExpanded = !filtersExpanded; savePrefs() },
                         gridMode = gridMode,
                         onGridModeChange = { gridMode = it; savePrefs() }
                     )
+                    // Secção de filtros recolhível (1.3.4): estado + géneros
+                    // (Temas e grade Categorias). Recolhida por defeito —
+                    // era esta pilha que ocupava a tela quase toda antes
+                    // da grade de mangás começar.
+                    if (filtersExpanded) {
+                        LibraryFilterPanel(
+                            filter = filter,
+                            onFilterChange = { filter = it; savePrefs() },
+                            genres = displayGenres,
+                            selectedGenre = selectedGenre,
+                            onGenreToggle = { genre ->
+                                selectedGenre =
+                                    if (genre == null || selectedGenre == genre) null else genre
+                                savePrefs()
+                            },
+                            genreListState = genreRowState,
+                            showClear = selectedGenre != null || filter != LibraryFilter.ALL,
+                            onClearFilters = {
+                                selectedGenre = null
+                                filter = LibraryFilter.ALL
+                                savePrefs()
+                            }
+                        )
+                    }
                     if (visible.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
@@ -492,10 +504,29 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         )
                     }
                 } else {
+                    // Agrupado por dia, estilo Komikku (1.3.4): "Hoje",
+                    // "Ontem" ou a data. A ordem dentro de cada grupo é
+                    // a mesma de antes (mais recente primeiro).
+                    val historyGroups = remember(visibleHistory) {
+                        visibleHistory.groupBy { historyDayLabel(it.updatedAt) }
+                    }
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(visibleHistory) { item ->
-                            HistoryRow(item) { openWork(item.toWork()) }
-                            Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        historyGroups.forEach { (label, groupItems) ->
+                            stickyHeader {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            items(groupItems) { item ->
+                                HistoryRow(item) { openWork(item.toWork()) }
+                                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                            }
                         }
                     }
                 }
@@ -694,53 +725,169 @@ private fun CategoryOption(label: String, selected: Boolean, onClick: () -> Unit
     }
 }
 
-/** Barra de ordenação, filtro e alternância grade/lista da aba Favoritos. */
+/**
+ * Abas de categoria própria estilo Komikku (1.3.4): uma linha compacta
+ * de abas com contagem ("Todas (272)", "Lendo (12)", ...), rolagem
+ * horizontal. Substitui a linha de chips da 1.3.2 — as abas ocupam
+ * menos altura e a grade de mangás começa logo abaixo. O "+" abre a
+ * gestão de categorias (criar/renomear/apagar, igual a antes).
+ */
 @Composable
-private fun LibraryControls(
+private fun CategoryTabsRow(
+    categories: List<CategoryEntity>,
+    categoryCounts: Map<Long?, Int>,
+    uncategorizedCount: Int,
+    totalCount: Int,
+    categoryFilter: Long,
+    onCategoryChange: (Long) -> Unit,
+    onManageClick: () -> Unit
+) {
+    val selectedIndex = when (categoryFilter) {
+        CATEGORY_ALL -> 0
+        CATEGORY_NONE -> categories.size + 1
+        else -> {
+            val index = categories.indexOfFirst { it.id == categoryFilter }
+            if (index >= 0) index + 1 else 0
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ScrollableTabRow(
+            selectedTabIndex = selectedIndex,
+            edgePadding = 16.dp,
+            modifier = Modifier.weight(1f)
+        ) {
+            CategoryTab(
+                label = "Todas ($totalCount)",
+                selected = categoryFilter == CATEGORY_ALL,
+                onClick = { onCategoryChange(CATEGORY_ALL) }
+            )
+            categories.forEach { category ->
+                CategoryTab(
+                    label = "${category.name} (${categoryCounts[category.id] ?: 0})",
+                    selected = categoryFilter == category.id,
+                    onClick = { onCategoryChange(category.id) }
+                )
+            }
+            CategoryTab(
+                label = "Sem categoria ($uncategorizedCount)",
+                selected = categoryFilter == CATEGORY_NONE,
+                onClick = { onCategoryChange(CATEGORY_NONE) }
+            )
+        }
+        IconButton(onClick = onManageClick) {
+            Icon(Icons.Filled.Add, contentDescription = "Gerir categorias")
+        }
+    }
+}
+
+/** Uma aba da linha de categorias: texto com contagem, negrito quando selecionada. */
+@Composable
+private fun CategoryTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Tab(
+        selected = selected,
+        onClick = onClick,
+        text = {
+            Text(
+                text = label,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1
+            )
+        }
+    )
+}
+
+/**
+ * Barra compacta da Biblioteca (1.3.4): ordenação + botão "Filtros"
+ * (com o filtro ativo no rótulo) + grade/lista, numa só linha. O resto
+ * dos filtros vive na secção recolhível ([LibraryFilterPanel]).
+ */
+@Composable
+private fun LibraryToolbar(
     sort: LibrarySort,
     onSortChange: (LibrarySort) -> Unit,
-    filter: LibraryFilter,
-    onFilterChange: (LibraryFilter) -> Unit,
+    filtersLabel: String,
+    filtersExpanded: Boolean,
+    onFiltersToggle: () -> Unit,
     gridMode: Boolean,
     onGridModeChange: (Boolean) -> Unit
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                TextButton(onClick = { sortMenuExpanded = true }) {
-                    Icon(Icons.Filled.Sort, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(sort.label)
-                }
-                DropdownMenu(
-                    expanded = sortMenuExpanded,
-                    onDismissRequest = { sortMenuExpanded = false }
-                ) {
-                    LibrarySort.values().forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(option.label) },
-                            onClick = {
-                                onSortChange(option)
-                                sortMenuExpanded = false
-                            }
-                        )
-                    }
-                }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box {
+            TextButton(onClick = { sortMenuExpanded = true }) {
+                Icon(Icons.Filled.Sort, contentDescription = null)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(sort.label)
             }
-            Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = { onGridModeChange(!gridMode) }) {
-                Icon(
-                    imageVector = if (gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
-                    contentDescription = if (gridMode) "Ver como lista" else "Ver como grade"
-                )
+            DropdownMenu(
+                expanded = sortMenuExpanded,
+                onDismissRequest = { sortMenuExpanded = false }
+            ) {
+                LibrarySort.values().forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = {
+                            onSortChange(option)
+                            sortMenuExpanded = false
+                        }
+                    )
+                }
             }
         }
+        Spacer(modifier = Modifier.weight(1f))
+        TextButton(onClick = onFiltersToggle) {
+            Icon(Icons.Filled.FilterList, contentDescription = null)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = filtersLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(text = if (filtersExpanded) "▾" else "▸")
+        }
+        IconButton(onClick = { onGridModeChange(!gridMode) }) {
+            Icon(
+                imageVector = if (gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
+                contentDescription = if (gridMode) "Ver como lista" else "Ver como grade"
+            )
+        }
+    }
+}
+
+/**
+ * Secção de filtros recolhível da Biblioteca (1.3.4): filtro de estado
+ * + géneros ("Temas" e grade "Categorias"). Antes ficava sempre
+ * visível e ocupava a tela quase toda; agora só abre quando se toca
+ * em "Filtros" na barra.
+ *
+ * Correção do "filtro invisível" da 1.3.3: os botões da grade mostram
+ * o estado selecionado (fundo destacado) e a linha "Temas" rola até
+ * ao género selecionado (via [genreListState], controlado pela tela);
+ * o género selecionado está sempre na lista (a tela acrescenta-o aos
+ * 12 mais frequentes quando cai fora), por isso um filtro ativo sem
+ * nenhum chip marcado é impossível.
+ */
+@Composable
+private fun LibraryFilterPanel(
+    filter: LibraryFilter,
+    onFilterChange: (LibraryFilter) -> Unit,
+    genres: List<String>,
+    selectedGenre: String?,
+    onGenreToggle: (String?) -> Unit,
+    genreListState: LazyListState,
+    showClear: Boolean,
+    onClearFilters: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -756,12 +903,105 @@ private fun LibraryControls(
                 )
             }
         }
+        // Chips de tema e grade de categorias (1.3.3, agora dentro da
+        // secção recolhível): espelho da aba Anime — os géneros mais
+        // frequentes dos favoritos do tipo selecionado; a grade mostra
+        // os 9 primeiros, 3 por linha. Tocar num género filtra a lista
+        // por baixo; tocar no género já selecionado (ou em "Todos")
+        // volta a "Todos". Só aparece quando já há géneros guardados.
+        if (genres.isNotEmpty()) {
+            SectionHeader(title = "Temas")
+            LazyRow(
+                state = genreListState,
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedGenre == null,
+                        onClick = { onGenreToggle(null) },
+                        label = { Text("Todos") }
+                    )
+                }
+                items(genres) { genre ->
+                    FilterChip(
+                        selected = selectedGenre == genre,
+                        onClick = { onGenreToggle(genre) },
+                        label = { Text(genre) }
+                    )
+                }
+            }
+            SectionHeader(title = "Categorias")
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                genres.take(9).chunked(3).forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        row.forEach { genre ->
+                            val genreSelected = selectedGenre == genre
+                            OutlinedButton(
+                                onClick = { onGenreToggle(genre) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (genreSelected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    contentColor = if (genreSelected) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = genre,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        // Completa a linha quando não há 3 géneros.
+                        repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        if (showClear) {
+            TextButton(
+                onClick = onClearFilters,
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text("Limpar filtros")
+            }
+        }
     }
 }
 
 /** Texto de contagem com singular/plural ("1 obra" / "261 obras"). */
 private fun countLabel(count: Int, singular: String = "obra", plural: String = "obras"): String =
     if (count == 1) "1 $singular" else "$count $plural"
+
+/**
+ * Rótulo do dia do histórico (1.3.4, modelo do Komikku): "Hoje",
+ * "Ontem" ou a data em dd/MM/yyyy.
+ */
+private fun historyDayLabel(millis: Long): String {
+    if (millis <= 0L) return "Sem data"
+    val zone = ZoneId.systemDefault()
+    val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+    val today = LocalDate.now(zone)
+    return when (date) {
+        today -> "Hoje"
+        today.minusDays(1) -> "Ontem"
+        else -> formatDateBr(millis)
+    }
+}
 
 /** Anime = fonte ANIME; tudo o resto (MangaFlix, Manhastro, Vegitoons, ...) é mangá. */
 private fun FavoriteEntity.isAnime(): Boolean = SourceId.fromName(source) == SourceId.ANIME
