@@ -11,7 +11,9 @@ enum class SourceId {
     ANIME,
     VEGITOONS,
     IMPERIO_BRITANNIA,
-    MANGAFIRE;
+    MANGAFIRE,
+    /** GoldenManga (1.3.0): site morto — o cliente devolve erro claro em vez de lista vazia. */
+    GOLDENMANGA;
 
     companion object {
         /** Converte o nome guardado no Room; cai para MANGAFLIX se for inválido. */
@@ -31,6 +33,8 @@ data class Work(
     val status: String,
     val detailUrl: String,
     val extraInfo: String,
+    /** Total de capítulos conhecido (0 = desconhecido). Vem do backup na importação ou da lista buscada. 1.3.0. */
+    val totalChapters: Int = 0,
 )
 
 /** Capítulo de mangá/manhwa. */
