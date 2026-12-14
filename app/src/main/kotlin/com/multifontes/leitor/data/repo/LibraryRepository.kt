@@ -40,11 +40,22 @@ class LibraryRepository(private val dao: LibraryDao) {
                     source = work.source.name,
                     title = work.title,
                     coverUrl = work.coverUrl,
+                    totalChapters = work.totalChapters,
                     addedAt = System.currentTimeMillis()
                 )
             )
             true
         }
+    }
+
+    /**
+     * Atualiza o total de capítulos e a capa de um favorito (1.3.0): o total
+     * vem da lista buscada nos detalhes e a capa só é preenchida quando a
+     * guardada está vazia. Não faz nada quando a obra não é favorita.
+     */
+    suspend fun updateFavoriteDetails(workKey: String, totalChapters: Int, coverUrl: String?) {
+        dao.updateFavoriteTotal(workKey, totalChapters)
+        if (!coverUrl.isNullOrBlank()) dao.updateFavoriteCover(workKey, coverUrl)
     }
 
     /** Todo o progresso salvo, do mais recente ao mais antigo (só leitura). */
