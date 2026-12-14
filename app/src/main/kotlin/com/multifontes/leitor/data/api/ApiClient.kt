@@ -41,6 +41,26 @@ object ApiClient {
         }
     }
 
+    /** "2026-05-25T08:30:53.861-03:00" -> millis; 0 se vazio/inválido. */
+    fun parseIsoOffsetDateTime(raw: String?): Long {
+        if (raw.isNullOrBlank()) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        )
+        for (pattern in patterns) {
+            try {
+                val parsed = SimpleDateFormat(pattern, Locale.ENGLISH).parse(raw)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+                // Tenta o próximo formato.
+            }
+        }
+        // Último recurso: só a parte "yyyy-MM-dd'T'HH:mm:ss" (hora do site, -03:00).
+        return parseWpDate(raw.take(19))
+    }
+
     /** "2025-12-24T00:00:00.000Z" -> millis (UTC); 0 se vazio/inválido. */
     fun parseIsoDate(iso: String?): Long {
         if (iso.isNullOrBlank()) return 0L

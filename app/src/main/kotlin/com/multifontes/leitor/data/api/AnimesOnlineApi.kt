@@ -110,7 +110,8 @@ class AnimesOnlineApi : AnimeSource {
                     "$apiUrl/posts?categories=$categoryId&per_page=100" +
                         "&orderby=date&order=asc&page=$page" +
                         "&_fields=id,date,link,title,meta_box.ero_episodebaru," +
-                        "meta_box.ero_episodetitle,meta_box.ero_seri,meta_box.ero_subepisode",
+                        "meta_box.ero_episodetitle,meta_box.ero_seri,meta_box.ero_subepisode," +
+                        "meta_box.ero_embed",
                 ),
             )
             episodes.addAll(batch)
@@ -129,8 +130,25 @@ class AnimesOnlineApi : AnimeSource {
                     (episode.meta_box?.ero_subepisode?.let { " ($it)" } ?: ""),
                 dateMillis = ApiClient.parseWpDate(episode.date),
                 pageUrl = episode.link,
+                embedUrl = extractEmbedUrl(episode.meta_box?.ero_embed),
             )
         }.sortedBy { it.number }
+    }
+
+    /**
+     * Extrai a URL do player dos shortcodes do embed, ex.:
+     * "[prime id='https://anidrive.click/token/t1zaw747sap7w48?prime']" ou
+     * "[embed id='https://anidrive.click/token/t1zaw747sap7w48']".
+     * Prefere o embed sem "?prime"; sem URL, devolve null. A URL é a página
+     * do player do host, não o ficheiro de vídeo — o stream direto só
+     * aparece em runtime e é capturado no PlayerScreen.
+     */
+    private fun extractEmbedUrl(embeds: List<String>?): String? {
+        if (embeds.isNullOrEmpty()) return null
+        val urls = embeds.mapNotNull { raw ->
+            Regex("""https?://[^\s'"]+""").find(raw)?.value
+        }
+        return urls.firstOrNull { !it.contains("?prime") } ?: urls.firstOrNull()
     }
 
     private fun WpAnimeDto.toWork() = Work(
