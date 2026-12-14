@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
         val repository = LibraryRepository(DatabaseProvider.get(this).libraryDao())
         setContent {
             val settings by settingsStore.settings.collectAsState()
-            LeitorTheme(themeMode = settings.themeMode, accent = settings.accent) {
+            LeitorTheme(themeMode = settings.themeMode, accent = settings.accent, pureBlack = settings.pureBlack) {
                 AppBackground {
                     val navController = rememberNavController()
                     NavGraph(
