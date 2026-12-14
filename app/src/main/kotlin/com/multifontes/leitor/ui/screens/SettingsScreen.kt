@@ -1,5 +1,6 @@
 package com.multifontes.leitor.ui.screens
 
+import android.os.StatFs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -85,6 +86,28 @@ fun SettingsScreen(navController: NavHostController, settingsStore: SettingsStor
             selected = settings.themeMode == ThemeMode.LIGHT,
             onClick = { settingsStore.setThemeMode(ThemeMode.LIGHT) },
         )
+
+        // Preto absoluto (1.3.4, ideia do Komikku): fundo totalmente preto
+        // no tema escuro; poupa bateria em telas AMOLED.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Preto absoluto")
+                Text(
+                    text = "Fundo totalmente preto no tema escuro.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = settings.pureBlack,
+                onCheckedChange = { settingsStore.setPureBlack(it) },
+            )
+        }
 
         SectionLabel(stringResource(R.string.settings_accent))
         Accent.values().forEach { accent ->
@@ -222,6 +245,22 @@ private fun DownloadsSection() {
     val byWork = downloads.groupBy { it.workKey }
 
     SectionTitle("Downloads")
+    // Espaço livre no aparelho (1.3.4, ideia do Komikku — "Dados e
+    // armazenamento"): lê a partição de dados internos.
+    val storageInfo = remember(context) {
+        runCatching {
+            val stat = StatFs(context.filesDir.path)
+            "Espaço livre no aparelho: ${formatDownloadSize(stat.availableBytes)} de ${formatDownloadSize(stat.totalBytes)}"
+        }.getOrNull()
+    }
+    if (storageInfo != null) {
+        Text(
+            text = storageInfo,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+    }
     if (downloads.isEmpty()) {
         Text(
             text = "Nenhum capítulo baixado para ler offline.",
