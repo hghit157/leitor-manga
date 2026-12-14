@@ -42,6 +42,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.14'
+          # Sem cache do Gradle: dois builds falharam na resolução do
+          # plugin KSP e não se pode descartar um cache de resolução
+          # estragado no runner; sem cache a resolução é sempre fresca.
+          cache-disabled: true
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
