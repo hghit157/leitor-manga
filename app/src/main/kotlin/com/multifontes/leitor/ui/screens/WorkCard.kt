@@ -2,6 +2,7 @@ package com.multifontes.leitor.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,14 +46,24 @@ internal fun formatDateBr(millis: Long): String {
 /**
  * Card vertical de obra: capa 2:3 com gradiente e título abaixo.
  * Reaproveitado por Início, Busca, Biblioteca e Anime.
+ * @param badgeText selo por cima da capa (1.3.2, ex. "Cap. 52" ou "352 caps");
+ *  null = sem selo. @param onLongClick toque longo opcional (Biblioteca:
+ *  atribuir categoria); null = só o toque normal.
  */
 @Composable
 fun WorkCard(
     work: Work,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
-    Column(modifier = modifier.clickable(onClick = onClick)) {
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+    Column(modifier = modifier.then(clickModifier)) {
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = Surface),
@@ -90,6 +101,21 @@ fun WorkCard(
                             .padding(8.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xCC8B5CF6))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                // Selo de progresso/total por cima da capa (1.3.2): fica no
+                // canto oposto ao selo de estado, para não tapar nenhum dos dois.
+                if (!badgeText.isNullOrBlank()) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xCC0D0D17))
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
