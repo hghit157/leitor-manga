@@ -26,7 +26,9 @@ projeto MultiFontes.
   com o total de obras sempre visível no cabeçalho ("272 obras") e a
   contagem nos chips, separação Mangás × Animes (chips Todas | Mangás |
   Animes) e categorias próprias editáveis (criar, renomear, apagar;
-  segurar o dedo numa obra para atribuir a categoria), selo do capítulo
+  segurar o dedo numa obra para atribuir a categoria), grade de géneros
+  nos mangás ("Temas" + "Categorias", igual à da aba Anime; os géneros
+  dos favoritos do backup são preenchidos em segundo plano), selo do capítulo
   por cima da capa ("Cap. 52" se já leu, "352 caps" se ainda não),
   contagem de capítulos por obra ("53 caps." no cartão, total e não
   lidos nos detalhes), ordenação (título, recentes, mais lidos), filtro

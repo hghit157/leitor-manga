@@ -1,28 +1,163 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-> Estado em 14/12/2026 (~11:00): **1.3.2 PRONTA PARA PUBLICAR — código
-> completo local, compile-check limpo (só cascata de classpath), A
-> PUBLICAR.** Revisão pedida pelo usuário após testar a 1.3.1, 5
-> achados, todos corrigidos: (1) player do app — a captura da 1.3.1
-> era fraca (só shouldInterceptRequest + `<video>`; o host carrega o
-> stream por JS/blob/MSE, o primeiro .mp4/.m3u8 envenenava o stream,
-> faltavam os cookies do host do player e o mimeType) — agora sondas
-> JS repetidas (vídeo, performance resources, HTML), classificação do
-> link, cookies dos dois hosts + Referer/Origin, mimeType explícito
-> (HLS/DASH/MP4/WebM) com 2ª tentativa como HLS, erro real visível, e
-> sem stream detetável o player do app nem aparece (fica o do site);
-> (2) imagem de fundo — o Scaffold opaco do NavGraph tapava a imagem
-> em todas as telas — agora fundo transparente, releitura na hora de
-> escolher, pré-visualização e erro visível; (3) categorias editáveis
-> na Biblioteca (criar/renomear/apagar, atribuir com toque longo,
+## Novidades da 1.3.3 (14/12/2026, tarde)
+
+> Estado em 14/12/2026 (~12:40): **1.3.3 PRONTA PARA PUBLICAR** —
+> código local revisto e integrado (11 ficheiros, ver lista abaixo), sem
+> push. Item único, pedido pelo usuário depois de testar a 1.3.2: a
+> **grade de géneros (Temas + Categorias) na Biblioteca, aba
+> Favoritos**, espelhando a aba Anime — os 12 géneros mais frequentes
+> dos favoritos do tipo selecionado (chips "Temas" + grade "Categorias"
+> com os 9 primeiros, 3 por linha); tocar num género filtra a lista por
+> baixo, tocar no género já selecionado volta a "Todos". O filtro por
+> género é persistido (`KEY_GENRE`, SharedPreferences da Biblioteca) e
+> combina com Mangás/Animes, a categoria própria, o filtro e a
+> ordenação. A grade só aparece quando já há géneros guardados e não
+> encolhe quando se escolhe um género (é calculada a partir dos
+> favoritos do tipo, antes do filtro por género).
+>
+> **Fonte dos géneros — opção (a), coluna nova no banco:** os géneros
+> ficam guardados em `favorites.genres` (TEXT, nomes separados por
+> U+001F) porque o backup .tachibk não os guarda e ir à rede de cada
+> vez que a Biblioteca abre seria lento e gastaria dados; guardar no
+> banco também deixa a grade funcionar offline e sem esperar. As
+> alternativas (buscar os géneros na hora, ou guardar só em memória)
+> foram descartadas por isso.
+> **Migração v5→v6** (`MIGRATION_5_6`): `ALTER TABLE favorites ADD
+> COLUMN genres TEXT NOT NULL DEFAULT ''` — sem perda: os 261 favoritos
+> do backup nascem com a coluna vazia e vão sendo preenchidos.
+> Preenchimento em 3 momentos: (1) ao favoritar, com os géneros que a
+> lista já traz (`toggleFavorite`); (2) ao abrir os detalhes, com os
+> géneros reais da fonte (`updateFavoriteDetails`, via
+> `DetailsScreen` que passa `fullWork.genres`); (3) em segundo plano na
+> Biblioteca (`LibraryGenreViewModel.backfillGenres`: até 50 favoritos
+> de mangá sem géneros por sessão, um de cada vez, 300 ms de pausa,
+> via `details()` da fonte — a mesma chamada da DetailsScreen).
+> Animes e GoldenManga ficam fora do preenchimento em segundo plano
+> (o details() de anime precisa do detailUrl, que o favorito não
+> guarda; a GoldenManga está morta); os animes ganham géneros ao serem
+> favoritados a partir das listas. **Nunca apaga géneros com lista
+> vazia** — o UPDATE do DAO só grava quando a lista não está vazia e
+> o repositório também ignora listas vazias.
+>
+> **Build local NÃO funciona nesta sandbox** (o Gradle não corre: o
+> daemon falha no loopback e o sdkmanager não atravessa o proxy; o SDK
+> montado à mão em `~/workspace/leitor-manga/.local/`, 1,3 GB, fica
+> fora da lista de upload e não se apaga). **A validação real do build
+> é o GitHub Actions**, como nas versões anteriores.
+> **Compile-check (kotlinc 2.4.21, `~/workspace/.compile-check/`):**
+> todos os 47 ficheiros Kotlin: **2.855 erros, todos em cascata**
+> (AndroidX/Compose/Room/Coil fora do classpath — +44 face aos 2.811
+> da 1.3.2, só da UI nova da grade: LazyRow, OutlinedButton,
+> LaunchedEffect, ViewModel e amigos por resolver); **zero erros de
+> sintaxe, zero erros nos símbolos novos** (`genres`,
+> `GENRE_SEPARATOR`, `toGenreString`/`toGenreList`/`genreList`,
+> `MIGRATION_5_6`, `updateFavoriteGenres`, `LibraryGenreViewModel`,
+> `KEY_GENRE`, `filterGenre`, `libraryGenres`). Camada de dados
+> (model + data + db, com stubs Room): **8 erros, todos gaps
+> conhecidos do stub** — os 2 do `android-stub.jar`
+> (SettingsStore 120–121) + 6 do stub Room mínimo (`Index` e
+> `autoGenerate` não existem no stub; o Room real tem-nos). Auditoria
+> dos 3 padrões que já falharam o build: (a) `const val` — só
+> inicializadores constantes (`GENRE_SEPARATOR = "\u001f"`, resto
+> literais; nenhum `.trimIndent()`); (b) smart cast em propriedades
+> delegadas — nenhum: `selectedGenre` só é lido/passado como
+> argumento e os `?.let` existentes cobrem os diálogos; (c) sobrecarga
+> por type erasure — nenhuma: as funções novas têm nomes distintos e
+> `updateFavoriteGenres` só existe uma vez por classe (DAO vs
+> repositório, classes diferentes). **Zero erros reais encontrados —
+> nada corrigido no código.**
+> `.webp` intactos (`alice_full.webp` f71bff42…, `ic_launcher_foreground.webp`
+> 1cdb6d2c…) e fora da lista de upload; zero referências a
+> `com.videoplayer.arcplayer` fora de comentários intencionais
+> (histórico do Changelog 1.2.0/1.3.1 + comentário no PlayerScreen);
+> sem +18 em lado nenhum (só as menções intencionais à decisão do
+> usuário); nada apagado; `PlayerScreen.kt` intocado (923 linhas,
+> sondas da 1.3.2 intactas).
+
+## Passo a passo para publicar a 1.3.3
+
+1. Subir o projeto ao `hghit157/leitor-manga` pelo navegador do
+   celular, logado, sem aprovações por arquivo — o mesmo caminho usado
+   na 1.0.0–1.3.2 (o navegador do celular pode estar indisponível; na
+   1.3.1 o upload correu pelo navegador na nuvem, Environment 1, já
+   logado como hghit157 — também serve). **Lista COMPLETA da 1.3.3
+   (11 ficheiros):**
+   `db/Entities.kt` (coluna `genres` + `GENRE_SEPARATOR` +
+   `toGenreString`/`toGenreList`/`genreList`), `db/AppDatabase.kt`
+   (banco v6 + `MIGRATION_5_6`), `db/DatabaseProvider.kt`
+   (regista `MIGRATION_5_6`), `db/LibraryDao.kt`
+   (`updateFavoriteGenres`), `data/repo/LibraryRepository.kt`
+   (géneros no `toggleFavorite`/`updateFavoriteDetails` +
+   `updateFavoriteGenres`), `ui/screens/DetailsScreen.kt` (só passa
+   `fullWork.genres` ao `updateFavoriteDetails`),
+   `ui/screens/LibraryScreen.kt` (grade Temas/Categorias, filtro
+   `KEY_GENRE`, `filterGenre`, `libraryGenres`,
+   `LibraryGenreViewModel`), `data/Changelog.kt` (entrada 1.3.3),
+   `app/build.gradle.kts` (versionCode 7, versionName "1.3.3"),
+   `README.md`, `STATUS.md`. Os `.kt` ficam em
+   `app/src/main/kotlin/com/multifontes/leitor/`; `build.gradle.kts`
+   existe na raiz E em `app/` — são ficheiros diferentes, subir só o
+   de `app/`.
+   **NÃO subir** `res/drawable/*.webp` (capa e ícone novos do usuário
+   já estão certos no repo), `.local/` (SDK montado à mão, 1,3 GB) nem
+   `STATUS-1.2.0-fontes.md` / `STATUS-1.2.0-player.md` (relatórios
+   locais de pesquisa, ficam fora do repo). Nada apagado, keystore e
+   workflow intactos.
+2. Esperar o Actions ("Build APK") e baixar o artefacto
+   `leitor-debug-apk` (nightly.link:
+   `https://nightly.link/hghit157/leitor-manga/workflows/build-apk.yml/main/leitor-debug-apk.zip`).
+3. Verificar a APK antes de instalar: package
+   `com.multifontes.leitor`, versionName 1.3.3, versionCode 7,
+   assinatura com SHA-256 `B7731E47...F7484F` (a da keystore fixa — usar
+   androguard `APK.get_certificates_der_v2()`, nunca um parser v2
+   manual), tamanho plausível (~20–25 MB). Guardar em
+   `~/workspace/leitor-1.3.3.apk`.
+4. Instalar por cima da 1.3.2 (mesma assinatura, atualiza direto) e
+   testar: (a) confirmar que a biblioteca sobreviveu à atualização —
+   os 261 favoritos, o progresso e o histórico continuam lá (migração
+   v5→v6 sem perda); (b) abrir a Biblioteca → Favoritos: na 1.ª
+   abertura a grade "Temas"/"Categorias" pode estar vazia (os
+   favoritos do backup nascem sem géneros) e vai enchendo sozinha a
+   cada abertura, sem tocar em nada; (c) tocar num género — a lista
+   filtra só pelas obras com esse género; tocar no mesmo género outra
+   vez — volta a "Todos"; (d) combinar o género com uma categoria
+   própria e com outro filtro (ex.: "Não lidas") e com a ordenação —
+   tudo combina; (e) fechar o app por completo e reabrir — o género
+   selecionado continua (persistido); (f) abrir os detalhes de uma
+   obra e voltar — os géneros dela já ficam guardados e a grade cresce.
+5. Avisar o usuário com a APK e os passos de teste. O Arc Player já
+   não é usado nem mencionado (só fica o histórico no Changelog da
+   1.2.0/1.3.0 e um comentário no PlayerScreen).
+
+> Estado em 14/12/2026 (~11:19): **1.3.2 ENTREGUE** — publicada no
+> repo (16 ficheiros, 9 commits + correção de compilação em
+> PlayerScreen.kt, commit a7aaa01), build do Actions passou (run #81,
+> commit a7aaa01, 3m 39s), APK verificada e entregue ao usuário
+> (`~/workspace/leitor-1.3.2.apk`, 22,8 MB, versionCode 6,
+> versionName 1.3.2, assinatura B7731E47…F7484F, drawables conferidos
+> dentro da APK: capa e ícone são a imagem nova do usuário).
+> Revisão pedida pelo usuário após testar a 1.3.1, 5 achados, todos
+> corrigidos: (1) player do app — a captura da 1.3.1 era fraca (só
+> shouldInterceptRequest + `<video>`; o host carrega o stream por
+> JS/blob/MSE, o primeiro .mp4/.m3u8 envenenava o stream, faltavam os
+> cookies do host do player e o mimeType) — agora sondas JS repetidas
+> (vídeo, performance resources, HTML), classificação do link, cookies
+> dos dois hosts + Referer/Origin, mimeType explícito (HLS/DASH/MP4/
+> WebM) com 2ª tentativa como HLS, erro real visível, e sem stream
+> detetável o player do app nem aparece (fica o do site); (2) imagem
+> de fundo — o Scaffold opaco do NavGraph tapava a imagem em todas
+> as telas — agora fundo transparente, releitura na hora de escolher,
+> pré-visualização e erro visível; (3) categorias editáveis na
+> Biblioteca (criar/renomear/apagar, atribuir com toque longo,
 > "Sem categoria" por defeito); (4) selo do capítulo por cima da capa
 > ("Cap. 52" / "Ep. 12" se já leu, "352 caps" se não); (5) total da
 > biblioteca sempre no cabeçalho ("272 obras") + contagens nos chips.
-> Banco v4→v5 (tabela `categories` + `favorites.categoryId`). A 1.3.1
-> foi entregue ao usuário às ~10:41 de hoje
-> (`~/workspace/leitor-1.3.1.apk`, run #71). Falta: subir a 1.3.2 ao
-> repo (lista COMPLETA de 16 ficheiros no passo a passo abaixo),
-> esperar o Actions, baixar e verificar a APK
+> Banco v4→v5 (tabela `categories` + `favorites.categoryId`). O
+> primeiro build da 1.3.2 falhou (run #80) por um const val com
+> .trimIndent() em PlayerScreen.kt (linha 165) — corrigido para val.
+> A 1.3.1 foi entregue ao usuário às ~10:41 de hoje
+> (`~/workspace/leitor-1.3.1.apk`, run #71).
 > (`~/workspace/leitor-1.3.2.apk`). Compile-check: 2.811 erros, todos
 > em cascata (2.618 na 1.3.1), 0 de sintaxe, 0 smart cast, 0 em
 > símbolos novos; 3 erros reais apanhados e corrigidos na integração
