@@ -81,6 +81,7 @@ fun BackupScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         runJob {
             manager.writeToUri(context, uri, json)
+            settingsStore?.markBackupDone()
             status = "Backup exportado."
         }
     }
@@ -92,6 +93,7 @@ fun BackupScreen(
         runJob {
             val backup = manager.readFromUri(context, uri)
             val summary = manager.restore(backup)
+            settingsStore?.markBackupDone()
             lastImport = null
             status = "Backup restaurado: ${summary.favoritesAdded} favoritos novos " +
                 "(${summary.favoritesAlreadyThere} já estavam aqui), " +
@@ -110,6 +112,7 @@ fun BackupScreen(
             }
             val summary = manager.importTachibk(bytes)
             lastImport = summary
+            if (summary.error == null) settingsStore?.markBackupDone()
             status = if (summary.error != null) {
                 "Não foi possível importar: ${summary.error}"
             } else {
