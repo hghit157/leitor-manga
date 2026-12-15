@@ -150,11 +150,9 @@ class DetailsViewModel(
             _state.update { it.copy(isLoading = true, error = null, chaptersError = null, episodesError = null, work = work, suggestions = emptyList()) }
             loadSuggestions(work)
             try {
-                // Anime (1.3.5): Animes Online ou AnimeFire — a fonte é
-                // escolhida pela obra; o resto é igual para as duas.
+                // Anime (1.3.6): só o AnimeFire.
                 if (isAnimeSource(work.source)) {
-                    val animeSource = if (work.source == SourceId.ANIMEFIRE) Sources.animeFire else Sources.anime
-                    val (fullWork, episodes) = animeSource.details(work)
+                    val (fullWork, episodes) = Sources.animeFire.details(work)
                     WorkStore.work = fullWork
                     WorkStore.episodes = episodes
                     _state.update { it.copy(isLoading = false, work = fullWork, episodes = episodes, episodesError = null) }
@@ -239,7 +237,6 @@ class DetailsViewModel(
         viewModelScope.launch {
             val suggestions = runCatching {
                 val popular = when (work.source) {
-                    SourceId.ANIME -> Sources.anime.popular(1)
                     SourceId.ANIMEFIRE -> Sources.animeFire.popular(1)
                     SourceId.MANGAFLIX -> Sources.mangaFlix.popular(1)
                     SourceId.MANHASTRO -> Sources.manhastro.popular(1)
@@ -505,12 +502,15 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                 }
 
                 // Selo de progresso + botão Continuar (só mangá/manhwa — anime tem o seu abaixo).
+                // "Lido até" = último capítulo lido; "Continuar" = o próximo por ler
+                // (1.3.6: antes o botão reabria o capítulo já lido e, com o progresso
+                // do backup acima da lista da fonte, não fazia nada).
                 val progress = state.progress
                 if (progress != null && !isAnimeSource(work.source)) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
-                                text = "Lido até o cap. ${progress.chapterNumber}",
+                                text = "Lido até o cap. ${formatChapterNumber(progress.chapterNumber)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Accent,
                                 modifier = Modifier
@@ -518,31 +518,33 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     .background(Accent.copy(alpha = 0.15f))
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = {
-                                    val chapter = state.chapters.firstOrNull { it.id == progress.chapterId }
-                                        ?: state.chapters.firstOrNull { it.number.toString() == progress.chapterNumber.toString() }
-                                    if (chapter != null) {
-                                        WorkStore.currentChapter = chapter
+                            val continueChapter = nextUnreadChapter(state.chapters, progress.chapterNumber)
+                            if (continueChapter != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        WorkStore.currentChapter = continueChapter
                                         navController.navigate(Routes.READER)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Continuar — Cap. ${progress.chapterNumber}")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Continuar — Cap. ${formatChapterNumber(continueChapter.number)}")
+                                }
                             }
                         }
                     }
                 }
                 // Anime: episódio assistido + botão Continuar para o player.
+                // "Assistido até" = último episódio visto; "Continuar" = o próximo
+                // por ver (1.3.6: antes o botão mostrava e abria o episódio já
+                // assistido, apesar de o código já calcular o próximo).
                 if (progress != null && isAnimeSource(work.source)) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text(
-                                text = "Assistido até o ep. ${progress.chapterNumber.toInt()}",
+                                text = "Assistido até o ep. ${formatChapterNumber(progress.chapterNumber)}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Accent,
                                 modifier = Modifier
@@ -550,21 +552,20 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     .background(Accent.copy(alpha = 0.15f))
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = {
-                                    val episode = state.episodes.firstOrNull { it.number == progress.chapterNumber }
-                                        ?: state.episodes.firstOrNull { it.number > progress.chapterNumber }
-                                    if (episode != null) {
-                                        WorkStore.currentEpisode = episode
+                            val continueEpisode = nextUnwatchedEpisode(state.episodes, progress.chapterNumber)
+                            if (continueEpisode != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = {
+                                        WorkStore.currentEpisode = continueEpisode
                                         navController.navigate(Routes.PLAYER)
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Continuar — Ep. ${progress.chapterNumber.toInt()}")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Continuar — Ep. ${formatChapterNumber(continueEpisode.number)}")
+                                }
                             }
                         }
                     }
@@ -870,7 +871,7 @@ private fun ChapterRow(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = chapter.number.toString(),
+                text = formatChapterNumber(chapter.number),
                 style = MaterialTheme.typography.titleMedium,
                 color = Secondary
             )
@@ -878,7 +879,7 @@ private fun ChapterRow(
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (chapter.name.isNotBlank()) chapter.name else "Capítulo ${chapter.number}",
+                text = if (chapter.name.isNotBlank()) chapter.name else "Capítulo ${formatChapterNumber(chapter.number)}",
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -966,7 +967,7 @@ private fun EpisodeRow(episode: Episode, onClick: () -> Unit) {
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (episode.name.isNotBlank()) episode.name else "Episódio ${episode.number}",
+                text = if (episode.name.isNotBlank()) episode.name else "Episódio ${formatChapterNumber(episode.number)}",
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -983,9 +984,8 @@ private fun EpisodeRow(episode: Episode, onClick: () -> Unit) {
     }
 }
 
-/** true para as fontes de anime (Animes Online e AnimeFire, 1.3.5). */
-private fun isAnimeSource(source: SourceId): Boolean =
-    source == SourceId.ANIME || source == SourceId.ANIMEFIRE
+/** true para a fonte de anime (AnimeFire, 1.3.6). */
+private fun isAnimeSource(source: SourceId): Boolean = source == SourceId.ANIMEFIRE
 
 /** Total conhecido de capítulos/episódios: o guardado na obra, ou o tamanho da lista já carregada; 0 = desconhecido (não se mostra). */
 private fun totalCount(work: Work, state: DetailsUiState): Int {
@@ -1004,11 +1004,10 @@ private fun totalLabel(source: SourceId, total: Int): String {
     }
 }
 
-/** Nome de exibição da fonte (ex.: MangaFlix, Animes Online). */
+/** Nome de exibição da fonte (ex.: MangaFlix, AnimeFire). */
 private fun sourceDisplayName(source: SourceId): String = when (source) {
     SourceId.MANGAFLIX -> "MangaFlix"
     SourceId.MANHASTRO -> "Manhastro"
-    SourceId.ANIME -> "Animes Online"
     SourceId.VEGITOONS -> "Vegitoons"
     SourceId.IMPERIO_BRITANNIA -> "Império"
     SourceId.MANGAFIRE -> "MangaFire"
@@ -1016,13 +1015,35 @@ private fun sourceDisplayName(source: SourceId): String = when (source) {
     SourceId.ANIMEFIRE -> "AnimeFire"
 }
 
+/** "52.0" → "52"; "52.5" fica "52.5" (mesma regra da Biblioteca, 1.3.2). */
+private fun formatChapterNumber(number: Float): String =
+    if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
+
+/**
+ * Capítulo de continuação (1.3.6): o primeiro capítulo ainda não lido
+ * (menor número maior que o último lido); se não houver nenhum — o último
+ * lido já é o fim da lista, ou o progresso importado do backup está acima
+ * da numeração da fonte — o último capítulo da lista; null sem lista.
+ * Independente da ordem da lista.
+ */
+private fun nextUnreadChapter(chapters: List<Chapter>, lastRead: Float): Chapter? {
+    if (chapters.isEmpty()) return null
+    return chapters.filter { it.number > lastRead }.minByOrNull { it.number }
+        ?: chapters.maxByOrNull { it.number }
+}
+
+/** Idem, para episódios de anime: o próximo por ver, ou o último da lista. */
+private fun nextUnwatchedEpisode(episodes: List<Episode>, lastWatched: Float): Episode? {
+    if (episodes.isEmpty()) return null
+    return episodes.filter { it.number > lastWatched }.minByOrNull { it.number }
+        ?: episodes.maxByOrNull { it.number }
+}
+
 /** Filtra capítulos/episódios por número ou nome, em tempo real. */
 private fun matchesQuery(number: Float, name: String, query: String): Boolean {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return true
-    val numberLabel =
-        if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
-    return numberLabel.contains(q) || name.lowercase().contains(q)
+    return formatChapterNumber(number).contains(q) || name.lowercase().contains(q)
 }
 
 /** Selo pequeno de informação (status, fonte, total) — texto sobre fundo suave. */
