@@ -110,11 +110,10 @@ data class HomeUiState(
 )
 
 /**
- * true quando o progresso é de anime. Aceita ANIME e ANIMEFIRE (1.3.5).
+ * true quando o progresso é de anime. Só ANIMEFIRE (1.3.6): a fonte antiga saiu.
  */
 private fun isAnimeSource(source: String): Boolean =
-    SourceId.fromName(source) == SourceId.ANIME ||
-        SourceId.fromName(source) == SourceId.ANIMEFIRE
+    SourceId.fromName(source) == SourceId.ANIMEFIRE
 
 /** Chave "filter" das preferências da Biblioteca — espelha a KEY_FILTER privada da LibraryScreen. */
 private const val LIBRARY_FILTER_KEY = "filter"
@@ -719,6 +718,7 @@ private fun StatsDialog(
     }
     val completed = favorites.count { favorite -> isWorkCompleted(favorite, progressByKey[favorite.workKey]) }
     val reading = favorites.count { favorite -> progressByKey.containsKey(favorite.workKey) } - completed
+    val notStarted = favorites.size - reading - completed
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -728,8 +728,9 @@ private fun StatsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Favoritos: ${favorites.size}")
-                Text("A ler: $reading")
+                Text("Lendo: $reading")
                 Text("Concluídos: $completed")
+                Text("Não iniciados: $notStarted")
                 Text("Capítulos baixados: ${downloads.size}")
             }
         }
