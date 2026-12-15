@@ -23,7 +23,7 @@ interface MangaSource {
     suspend fun pages(chapter: Chapter): List<String>
 }
 
-/** Fonte de anime (Animes Online): só listagem — o vídeo roda no WebView do player. */
+/** Fonte de anime (AnimeFire): listagem + player nativo via API interna. */
 interface AnimeSource {
     suspend fun popular(page: Int): List<Work>
     suspend fun latest(page: Int): List<Work>
@@ -41,7 +41,6 @@ object Sources {
     val imperioBritannia: MangaSource = ImperioBritanniaApi()
     val mangaFire: MangaSource = MangaFireApi()
     val goldenManga: MangaSource = GoldenMangaApi()
-    val anime: AnimeSource = AnimesOnlineApi()
     val animeFire: AnimeSource = AnimeFireApi()
 
     /** Fontes de mangá/manhwa (para a busca em "Todas"). */
