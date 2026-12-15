@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.theme.Surface
 import com.multifontes.leitor.ui.theme.SurfaceVariant
@@ -49,6 +50,8 @@ internal fun formatDateBr(millis: Long): String {
  * @param badgeText selo por cima da capa (1.3.2, ex. "Cap. 52" ou "352 caps");
  *  null = sem selo. @param onLongClick toque longo opcional (Biblioteca:
  *  atribuir categoria); null = só o toque normal.
+ *  Selo da fonte (1.3.6): chip discreto com o nome da fonte no canto
+ *  inferior da capa, igual em todas as telas que usam o cartão.
  */
 @Composable
 fun WorkCard(
@@ -119,6 +122,18 @@ fun WorkCard(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
+                // Selo da fonte (1.3.6): canto inferior da capa, sobre o gradiente.
+                Text(
+                    text = sourceDisplayName(work.source),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xCC0D0D17))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -130,6 +145,19 @@ fun WorkCard(
             modifier = Modifier.fillMaxWidth()
         )
     }
+}
+
+/** Nome de exibição da fonte (ex.: MangaFlix, AnimeFire). O `else` cobre
+ *  fontes removidas que ainda existam no enum — nunca referencia nenhuma. */
+private fun sourceDisplayName(source: SourceId): String = when (source) {
+    SourceId.MANGAFLIX -> "MangaFlix"
+    SourceId.MANHASTRO -> "Manhastro"
+    SourceId.VEGITOONS -> "Vegitoons"
+    SourceId.IMPERIO_BRITANNIA -> "Império"
+    SourceId.MANGAFIRE -> "MangaFire"
+    SourceId.GOLDENMANGA -> "GoldenManga"
+    SourceId.ANIMEFIRE -> "AnimeFire"
+    else -> source.name
 }
 
 /** Título de secção com "ver mais" opcional. */
