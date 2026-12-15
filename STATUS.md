@@ -1,5 +1,103 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
+## Novidades da 1.3.6 (14/12/2026, noite) — CÓDIGO PRONTO, A PUBLICAR
+
+> Estado: **código pronto localmente (coordenador + 5 agentes), versionCode
+> 10, versionName "1.3.6".** Correções do teste da 1.3.5 pelo usuário
+> (vídeo 14/12 19:45) + AnimeFire visível + remoção total do Animes
+> Online ("tira tudo junto": fonte, rastreamento do Fool Night e
+> favoritos ANIME apagados; migração v6→v7). O caminho web de teste
+> morreu (proxy 403 + CORS no AnimeFire) — os testes voltam a ser no
+> app, no celular dele.
+>
+> **1. Biblioteca (LibraryScreen.kt).** (a) Géneros com ordem estável:
+> `libraryGenres` passa a `sortedWith(compareByDescending { value
+> }.thenBy { key })` — antes só contagem desc e os empates seguiam a
+> ordem de inserção, que muda com o preenchimento em segundo plano
+> (era o "chips a trocar de lugar sozinhos"); rótulos completos na
+> grade Categorias (`maxLines = 2`, `overflow = Visible`, `bodySmall`)
+> — "Sobrenatural"/"Artes Marciais" já não cortam. (b) Estatísticas a
+> fechar: nova categoria "não iniciados" (favoritos sem progresso;
+> 303 = 185 lendo + 10 concluídos + 108 não iniciados), 5 cartões na
+> `LibraryStatsRow`; rótulo único "lendo" na linha E no diálogo
+> Estatísticas (HomeScreen.kt: "A ler" → "Lendo" + linha
+> "Não iniciados"). (c) Painel de Filtros recolhido por defeito:
+> causa era o `LaunchedEffect(pendingGenre)` a gravar
+> `KEY_FILTERS_EXPANDED=true` nas prefs — agora só persiste o género
+> e um `LaunchedEffect(Unit)` consome o pedido à entrada (repõe
+> `false`); o pedido de expansão vale uma só abertura. (d) Contagem de
+> Animes = favoritos ANIMEFIRE + workKeys distintos do progresso
+> ANIMEFIRE (antes 0 com o Fool Night rastreado).
+>
+> **2. Detalhes (DetailsScreen.kt).** Helper `formatChapterNumber`
+> ("457.0" → "457", "52.5" fica "52.5") usado em "Lido até",
+> "Continuar", listas de capítulos/episódios e `matchesQuery`.
+> "Continuar" abre o próximo capítulo/episódio por ler (primeiro com
+> número > último lido; fallback: último da lista), não o já lido.
+> 470 vs 457: o "470" era quase de certeza o selo de total do
+> cabeçalho (`work.totalChapters`, vindo do backup), não o "Lido até";
+> o bug real era o botão reabrir o 457 e não fazer nada quando o
+> progresso do backup ficava acima da lista da fonte. `Sources.anime`
+> → `Sources.animeFire` no `load()`; `isAnimeSource()` só ANIMEFIRE.
+>
+> **3. Aba Anime (AnimeScreen.kt + WorkCard.kt).** `popular`/`latest`
+> só do AnimeFire (antes `popular` era só Animes Online); estado
+> `animeFireError` — falha parcial mostra a linha inline "AnimeFire:
+> não foi possível carregar — tocar para tentar de novo" (retry),
+> falha total mostra a tela de erro com retry; nunca mais silêncio.
+> Secções "Em alta — AnimeFire" / "Atualizados hoje — AnimeFire";
+> subtítulo "Animes Online — ..." → "AnimeFire — o vídeo toca no
+> player do app". Selo da fonte nos cartões (`WorkCard`, chip
+> discreto sobre a capa). Géneros em português: mapa `animeGenrePt`
+> (69 entradas, ex.: Action→Ação, Fantasy→Fantasia, Isekai→Isekai);
+> o filtro usa o valor original da API como chave, só a exibição
+> traduz. "Continuar assistindo" abre o próximo episódio direto no
+> player (`resolveNextEpisode` + `openNextEpisode`, com spinner e
+> guarda contra toque duplo); sem próximo ou com falha, cai para os
+> detalhes.
+>
+> **4. Remoção do Animes Online.** `SourceId.ANIME` removido do enum
+> (Models.kt); `Sources.anime` removido; apagados `AnimesOnlineApi.kt`
+> e `AnimesOnlineDto.kt`; migração v6→v7 (`MIGRATION_6_7`: 4× `DELETE
+> ... WHERE source = 'ANIME'` em favorites/progress/history/
+> downloads; **registada em DatabaseProvider.kt** — sem o registo o
+> Room apagava o banco inteiro por `fallbackToDestructiveMigration`);
+> `isAnimeSource`/`isAnime` só ANIMEFIRE (HomeScreen, LibraryScreen,
+> SearchScreen sem o filtro ANIME, WorkIdNormalizer sem o ramo ANIME,
+> DownloadManager/ReaderScreen sem o ramo ANIME). Varredura final:
+> zero referências de código a `SourceId.ANIME`/`Sources.anime`
+> (só comentários históricos e o SQL da migração). `Routes.ANIME` é o
+> nome da rota da aba — fica.
+>
+> **5. Player (PlayerScreen.kt + AnimeFireApi.kt).** Diagnóstico do
+> pular-episódio-para-o-externo: ao mudar o episódio, o
+> `LaunchedEffect` punha `streamUrl = null` antes de resolver — o
+> ExoPlayer desmontava e o WebView (página do episódio) ficava como
+> única coisa visível durante a resolução. Agora o `streamUrl` antigo
+> é preservado, o player fica em pausa e um overlay de carregamento
+> cobre a área do vídeo até o novo stream resolver; só sem stream é
+> que cai para o WebView (fallback). Seletores: idioma
+> Legendado/Dublado (chips, só quando há áudio "dublado" +
+> outro; `resolveStream(ep, dubbed)`, mantém o ponto via
+> `resumePositionMs` + guarda `audioRequestSeq`) e qualidade
+> (menu Auto + variantes com rótulo real, mantém o ponto);
+> `AnimeFireStream.availableAudios` novo em AnimeFireApi.kt.
+> Removido o fluxo do Animes Online (sondas JS, `shouldInterceptRequest`,
+> `classifyStreamUrl`/`StreamKind`, `resolveStreamUrl`, `embedUrl`,
+> `useSitePlayer`, botão "Assistir no player do site"); WebView só
+> carrega `pageUrl` em segundo plano (cookies) e como fallback. Opção
+> 0 passou de "Legendado" para "Auto".
+>
+> **Ressalvas 1.3.6.** Endpoints do AnimeFire NÃO validados ao vivo
+> (Cloudflare 403 a partir da VM) — o seletor de idioma, o overlay de
+> troca de episódio e o erro visível só podem ser testados no celular
+> dele. O seletor de idioma assume o áudio dublado como `"dublado"`
+> em `streams[].audio` (o que o `resolveStream` já usava); se a API
+> devolver outro rótulo, o chip Dublado pode não aparecer. Se a API
+> devolver géneros fora do mapa, aparecem em inglês por fallback. A
+> contagem de Animes pode ser maior que a grade, porque a grade só
+> mostra favoritos e o chip conta também rastreados sem favorito.
+
 ## Novidades da 1.3.5 (14/12/2026, noite) — ENTREGUE
 
 > Estado: **build passou e APK 1.3.5 verificada e entregue
@@ -551,13 +649,13 @@
 > `updateFavoriteGenres` só existe uma vez por classe (DAO vs
 > repositório, classes diferentes). **Zero erros reais encontrados —
 > nada corrigido no código.**
-> `.webp` intactos (`alice_full.webp` f71bff42…,
-> `ic_launcher_foreground.webp` 1cdb6d2c…) e fora da lista de upload;
-> zero referências a `com.videoplayer.arcplayer` fora de comentários
-> intencionais (histórico do Changelog 1.2.0/1.3.1 + comentário no
-> PlayerScreen); sem +18 em lado nenhum (só as menções intencionais à
-> decisão do usuário); nada apagado; `PlayerScreen.kt` intocado (923
-> linhas, sondas da 1.3.2 intactas).
+> `.webp` intactos (`alice_full.webp` f71bff42…, `ic_launcher_foreground.webp`
+> 1cdb6d2c…) e fora da lista de upload; zero referências a
+> `com.videoplayer.arcplayer` fora de comentários intencionais
+> (histórico do Changelog 1.2.0/1.3.1 + comentário no PlayerScreen);
+> sem +18 em lado nenhum (só as menções intencionais à decisão do
+> usuário); nada apagado; `PlayerScreen.kt` intocado (923 linhas,
+> sondas da 1.3.2 intactas).
 
 ## Passo a passo para publicar a 1.3.3
 
@@ -1176,7 +1274,7 @@ A 1.2.0 ainda NÃO foi enviada — código local pronto, ver secção no topo.
   não dão para baixar; a Home continua com secções só de MangaFlix e
   Manhastro (as fontes novas aparecem na busca "Todas" e na biblioteca
   via importação).
-  
+
 ## Histórico da v1.0.0 (resumo)
 
 Código completo na noite de 13 para 14/12 (coordenador entregou parcial
