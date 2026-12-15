@@ -1,5 +1,124 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
+## Novidades da 1.3.7 (15/12/2026) — CÓDIGO PRONTO, POR PUBLICAR
+
+> Estado: **código pronto localmente, versionCode 11, versionName
+> "1.3.7".** Layouts aprovados pelo usuário em 15/12 ~00:34
+> (método dele: mockup aprovado primeiro, depois implementa):
+> Início C, Buscar C, Biblioteca B, Anime C, Detalhes C, Leitor A,
+> Ajustes C — imagens em `~/workspace/leitor-imagens/`.
+> Ficheiros: `HomeScreen.kt`, `SearchScreen.kt`,
+> `LibraryScreen.kt`, `AnimeScreen.kt`, `DetailsScreen.kt`,
+> `ReaderScreen.kt`, `SettingsScreen.kt`, `PlayerScreen.kt`,
+> `NavGraph.kt` (aba ativa teal), `Changelog.kt` (entrada 1.3.7),
+> `app/build.gradle.kts` (versionCode 11, "1.3.7"), `STATUS.md`.
+> **Nada publicado ainda — falta publicar, acompanhar o build no
+> GitHub Actions, baixar e verificar o APK.**
+>
+> **Início — variante C (HomeScreen.kt, reescrita).** Hero "EM
+> DESTAQUE" com arte grande, título + géneros e botão teal
+> "Continuar lendo"; "Continuar lendo" em cartões horizontais de
+> largura total (capa, título, "Cap. N, X%", barra teal) com "Ver
+> tudo ›"; "Populares no MangaFlix" com 3 capas grandes; "Em
+> andamento" em 3 mini-cartões (título, %, barra); "Recomendados
+> para você" com 3 capas grandes e título sobre a capa. Saíram as
+> secções "Atalhos rápidos" e "Atualizações" (não existem na
+> variante C) — com elas saiu o diálogo de Estatísticas, que ficou
+> sem ponto de entrada. Sem selo de nota nos Recomendados (o `Work`
+> não tem avaliação). Topo, sino e avatar mantidos.
+>
+> **Buscar — variante C (SearchScreen.kt, reescrita).** Título
+> "Buscar" enorme + campo em pílula na mesma linha; chips de fonte
+> em rolagem horizontal (Todas teal cheio, resto contorno teal —
+> mantidas as 8 fontes do enum); "Em alta agora" em fila de 4
+> cartões de capa; "Gêneros" em grade 3×2 com ícone; "Resultados"
+> em grade de 2 colunas com `WorkCard`; filtros avançados num bottom
+> sheet aberto por FAB circular teal com funil. Sem selos ★ (o
+> `Work` não tem nota); "Cap. 52" do mockup vira o selo real de
+> total de capítulos quando conhecido.
+>
+> **Biblioteca — variante B (LibraryScreen.kt, reescrita).**
+> Título "Biblioteca" enorme + "303 obras"; pílulas Todas (303) /
+> Mangás / Animes; abas Favoritos (teal, sublinhado) / Histórico;
+> estatísticas numa só linha: "303 obras · 185 lendo · 10
+> concluídos · 108 não iniciados"; ações Ordenar / Filtros (teal) /
+> Buscar (novo, abre a Buscar) / grade-lista; grade de 4 colunas.
+> Os 5 cartões de estatísticas da 1.3.5 saíram; "Baixados" continua
+> como filtro no painel. Selos combinados "3 novos · Cap. 52"
+> (o `WorkCard` partilhado só aceita um `badgeText`).
+>
+> **Anime — variante C (AnimeScreen.kt, reescrita).** Título
+> "Animes" + busca + avatar; hero em carrossel (`HorizontalPager`,
+> 5 primeiros de "Em alta") com título, legenda e botão circular
+> teal de play + bolinhas; abas Assistindo / Concluídos / Quero ver;
+> "Meus animes" com capa, título, barra e "EP x/y" com −/+;
+> faixa da semana "Esta semana · N lançamentos"; chips "Temas" com
+> géneros em pt-BR; "Atualizados hoje" em grade de 2 colunas com
+> selo NOVO. Fonte só AnimeFire, zero "Animes Online"; estados de
+> erro mantidos (ecrã inteiro + faixa inline com retry). "Lança
+> sábado" não existe na API — a legenda usa o próximo episódio
+> real ou os géneros.
+>
+> **Detalhes — variante C (DetailsScreen.kt, reescrita).** Hero de
+> 360 dp com a arte em ecrã cheio, voltar e coração por cima;
+> título + "género · género · N capítulos"; miniatura + géneros +
+> fonte + pílula "✓ <status real>"; botão teal "Ler agora" /
+> "Assistir agora" em largura total (abre o próximo por ler/ver);
+> ações Baixar / Compartilhar / Notificar; capítulos em cartões
+> com faixa teal, miniatura, data e "Lido"/download; "Sugestões" +
+> "Ver mais >". Sem estrelas (as fontes não devolvem nota).
+> "Notificar" é só uma alternância local persistida por obra
+> (`SharedPreferences`, não notifica de facto — não há sistema de
+> notificações no app). "Baixar todos" saiu como botão separado —
+> o "Baixar" faz o `downloadAll()`.
+>
+> **Leitor — variante A (ReaderScreen.kt, verificado + 3 retoques).**
+> Já estava conforme o mockup; corrigido: barra lateral passa do
+> centro vertical para o terço superior direito (abaixo do topo) e
+> os ícones de direção/zoom passam a brancos (só brilho e ajustes
+> são teal no mockup).
+>
+> **Ajustes — variante C (SettingsScreen.kt, reescrita).** Título
+> "Ajustes" enorme; hero em gradiente teal com 3 capas + "Sua
+> biblioteca, do seu jeito"; "Tema" em 3 cartões grandes (Sistema /
+> Escuro com "Preto absoluto" + toggle / Claro); "Cor de destaque"
+> em 4 círculos grandes; Leitura / Downloads / Backup / Sobre /
+> Idioma como cartões expansíveis; Downloads com barra de espaço
+> real do aparelho (`StatFs`); Sobre mostra "Versão 1.3.7" do
+> changelog.
+>
+> **Player — 3 correções (PlayerScreen.kt).** (1) Botão de
+> qualidade SEMPRE visível com stream AnimeFire: a linha de
+> seletores agora mostra-se com `fire != null` (antes exigia
+> `variants.size > 1`); as qualidades vêm das faixas do ExoPlayer
+> (`player.currentTracks`, alturas de vídeo — fonte da verdade),
+> com as variantes da playlist como fallback; menu Auto +
+> qualidades; a escolha aplica-se via `DefaultTrackSelector`
+> (`setMaxVideoSize`, sem recriar o player nem perder o ponto)
+> ou, em fallback, pela troca de URL da variante como na 1.3.6.
+> (2) Botão com rótulo "Qualidade: <atual>" e ícone `Tune` — o
+> ícone de legenda (ClosedCaption) saiu. (3) "Episódio 2.0" →
+> "Episódio 2": `formatChapterNumber` no título e na barra
+> anterior/próximo.
+>
+> **NavGraph:** aba ativa da bottom nav passa de rosa
+> (`Secondary`) para teal (`AccentTeal.primary`, indicador idem)
+> — os mockups aprovados mostram a aba ativa em teal.
+>
+> **Auditoria dos 3 padrões que já falharam o build** (em cada
+> ficheiro alterado): (a) nenhum `const val` com inicializador
+> não-constante; (b) nenhum smart cast em propriedade delegada
+> (`by`); (c) nenhuma sobrecarga com mesma assinatura JVM após
+> type erasure. Compile-check local inconclusivo por cascata
+> (Compose/AndroidX fora do classpath, como sempre) — a validação
+> real continua a ser o GitHub Actions.
+>
+> **Por testar no celular:** layouts novos nas 7 telas; no player,
+> abrir um anime LEGENDADO e confirmar que o botão "Qualidade"
+> aparece e o menu traz Auto + alturas, e que trocar de qualidade
+> não reinicia o vídeo; repetir no Dublado; confirmar "Episódio 2"
+> sem ".0"; pular de episódio dentro do player; trocar o idioma.
+>
 ## Novidades da 1.3.6 (14/12/2026, noite) — ENTREGUE
 
 > Estado: **build passou e APK 1.3.6 verificada e entregue
