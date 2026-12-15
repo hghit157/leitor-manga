@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
@@ -140,7 +142,8 @@ private enum class LibraryFilter(val label: String) {
 
 /**
  * Separação Mangás × Animes da Biblioteca (1.3.1).
- * Regra: source == ANIME → Animes; todas as outras fontes → Mangás.
+ * Regra (1.3.6): source == ANIMEFIRE → Animes; todas as outras fontes
+ * → Mangás. A fonte Animes Online (ANIME) foi removida.
  * Usa o campo `source` que já existe em FavoriteEntity/HistoryEntity
  * (nome do SourceId) — sem migração de banco.
  */
@@ -274,8 +277,28 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
             WorkStore.pendingLibraryGenre = null
             selectedGenre = pendingGenre
             filtersExpanded = true
-            savePrefs()
+            // (1.3.6) NÃO se chama savePrefs() aqui: gravar
+            // filtersExpanded = true persistia o painel expandido e a
+            // próxima abertura normal da Biblioteca abria expandida
+            // (bug da 1.3.5). Só o género é persistido — o painel
+            // expandido desta abertura é transitório e o pedido gravado
+            // é consumido à entrada (ver LaunchedEffect(Unit) abaixo).
+            prefs.edit().putString(KEY_GENRE, pendingGenre).apply()
         }
+    }
+
+    // (1.3.6) O painel de filtros é um pedido de "uma só abertura":
+    // quem navega para aqui a pedir o painel expandido (atalhos da
+    // Início, chip de género dos detalhes) grava-o nas preferências
+    // antes de navegar; ao entrar, consome-se o pedido — a próxima
+    // abertura normal já o encontra limpo e abre recolhida. Sem isto,
+    // o true gravado pela navegação por género ficava persistido e
+    // todas as aberturas seguintes abriam com o painel expandido
+    // (bug da 1.3.5). O valor em memória (filtersExpanded) já foi
+    // lido do pedido, por isso limpá-lo aqui não fecha o painel
+    // desta abertura.
+    LaunchedEffect(Unit) {
+        prefs.edit().putBoolean(KEY_FILTERS_EXPANDED, false).apply()
     }
 
     fun openWork(work: Work) {
@@ -298,10 +321,18 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // Géneros reais dos favoritos do tipo selecionado (1.3.3), por
     // frequência — igual à aba Anime: os chips e a grade usam só estes,
     // por isso a grade não encolhe quando se escolhe um género.
+    // (1.3.6) Ordenação TOTALMENTE determinística — contagem desc,
+    // depois nome asc: antes era só contagem desc e os empates ficavam
+    // à mercê da ordem de inserção, que muda à medida que os géneros
+    // são preenchidos em segundo plano (os chips "mudavam de ordem
+    // sozinhos"). Com o desempate pelo nome, a mesma contagem dá
+    // sempre a mesma ordem.
     val libraryGenres = remember(kindFavorites) {
         kindFavorites.flatMap { it.genreList() }
             .groupingBy { it }.eachCount()
-            .entries.sortedByDescending { it.value }
+            .entries.sortedWith(
+                compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }
+            )
             .take(12).map { it.key }
     }
     // O género selecionado aparece SEMPRE na lista (1.3.4, correção do
@@ -331,16 +362,28 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val visibleHistory = history.filterHistoryKind(kind)
     // Contagens por tipo e por categoria, para os chips (1.3.2).
     val mangaCount = favorites.count { !it.isAnime() }
-    val animeCount = favorites.count { it.isAnime() }
+    // (1.3.6) "Animes (N)": favoritos de anime + obras de anime
+    // rastreadas (entradas de progresso), por workKey distinto — uma
+    // obra rastreada sem ser favorita também conta. O progresso traz
+    // a fonte no campo `source`, por isso não é preciso partir o workKey.
+    val animeWorkKeys = favorites.filter { it.isAnime() }.map { it.workKey }.toSet() +
+        progress.filter { SourceId.fromName(it.source) == SourceId.ANIMEFIRE }
+            .map { it.workKey }.toSet()
+    val animeCount = animeWorkKeys.size
     val categoryCounts = kindFavorites.groupBy { it.categoryId }.mapValues { it.value.size }
     val uncategorizedCount = kindFavorites.count { it.categoryId == null }
     // Último progresso de cada obra, para o selo do cartão (1.3.2).
     val lastProgressByWork = progress.groupBy { it.workKey }
         .mapValues { (_, entries) -> entries.maxByOrNull { it.updatedAt } }
     // Estatísticas da aba Favoritos (1.3.5, mockup v2): contagens reais
-    // sobre o tipo selecionado (Mangás/Animes). "A ler" = com progresso
+    // sobre o tipo selecionado (Mangás/Animes). "lendo" = com progresso
     // mas ainda não concluída; "concluído" = último capítulo lido >=
-    // total conhecido; "baixados" = com capítulos guardados offline.
+    // total conhecido; "não iniciados" = sem nenhuma entrada de
+    // progresso; "baixados" = com capítulos guardados offline.
+    // (1.3.6) Os números fecham: total = lendo + concluídos +
+    // não iniciados. "baixados" continua à parte — é outra dimensão
+    // (uma obra lida pode estar baixada ou não). Rótulo único "lendo"
+    // nos dois sítios (linha e diálogo "Estatísticas").
     val downloadedKeysSet = downloadedWorkKeys.toSet()
     val readWorkKeys = progress.map { it.workKey }.toSet()
     fun isCompleted(fav: FavoriteEntity): Boolean {
@@ -350,6 +393,7 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val statsTotal = kindFavorites.size
     val statsReading = kindFavorites.count { it.workKey in readWorkKeys && !isCompleted(it) }
     val statsCompleted = kindFavorites.count { isCompleted(it) }
+    val statsNotStarted = kindFavorites.count { it.workKey !in readWorkKeys }
     val statsDownloaded = kindFavorites.count { it.workKey in downloadedKeysSet }
 
     // Contagem do cabeçalho (1.3.2): o total da biblioteca aparece SEMPRE,
@@ -457,12 +501,13 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             manageCategoriesOpen = true
                         }
                     )
-                    // Linha de estatísticas (1.3.5, mockup v2): obras, a ler,
-                    // concluídos e baixados, com contagens reais.
+                    // Linha de estatísticas (1.3.5, mockup v2): obras, lendo,
+                    // concluídos, não iniciados e baixados, com contagens reais.
                     LibraryStatsRow(
                         total = statsTotal,
                         reading = statsReading,
                         completed = statsCompleted,
+                        notStarted = statsNotStarted,
                         downloaded = statsDownloaded
                     )
                     // Barra compacta (1.3.4): ordenação + botão "Filtros"
@@ -894,12 +939,14 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
 }
 
 /**
- * Linha de estatísticas da Biblioteca (1.3.5, mockup v2): quatro
- * cartões compactos — obras, a ler, concluídos, baixados — com as
- * contagens reais calculadas pela tela.
+ * Linha de estatísticas da Biblioteca (1.3.5, mockup v2): cinco
+ * cartões compactos — obras, lendo, concluídos, não iniciados,
+ * baixados — com as contagens reais calculadas pela tela. Os números
+ * fecham: obras = lendo + concluídos + não iniciados (baixados é
+ * outra dimensão e não entra na soma).
  */
 @Composable
-private fun LibraryStatsRow(total: Int, reading: Int, completed: Int, downloaded: Int) {
+private fun LibraryStatsRow(total: Int, reading: Int, completed: Int, notStarted: Int, downloaded: Int) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -909,6 +956,7 @@ private fun LibraryStatsRow(total: Int, reading: Int, completed: Int, downloaded
         StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.Book, count = total, label = "obras")
         StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.MenuBook, count = reading, label = "lendo")
         StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.CheckCircle, count = completed, label = "concluídos")
+        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.HourglassEmpty, count = notStarted, label = "não iniciados")
         StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.Download, count = downloaded, label = "baixados")
     }
 }
@@ -935,8 +983,12 @@ private fun StatCell(modifier: Modifier = Modifier, icon: androidx.compose.ui.gr
             text = label,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            // (1.3.6) Cinco cartões em vez de quatro: o rótulo pode
+            // partir em duas linhas ("não / iniciados") em vez de
+            // ser cortado com reticências.
+            maxLines = 2,
+            overflow = TextOverflow.Visible,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -1305,6 +1357,14 @@ private fun LibraryFilterPanel(
                             OutlinedButton(
                                 onClick = { onGenreToggle(genre) },
                                 modifier = Modifier.weight(1f),
+                                // (1.3.6) Rótulos completos: o botão tinha
+                                // o padding por defeito e o texto cortado
+                                // com reticências ("Sobrenat…",
+                                // "Artes Mar…"). Texto mais pequeno, duas
+                                // linhas sem corte e padding horizontal
+                                // reduzido — "Sobrenatural" e
+                                // "Artes Marciais" cabem inteiros.
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = if (genreSelected) {
                                         MaterialTheme.colorScheme.secondaryContainer
@@ -1320,8 +1380,10 @@ private fun LibraryFilterPanel(
                             ) {
                                 Text(
                                     text = genre,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Visible
                                 )
                             }
                         }
@@ -1363,16 +1425,14 @@ private fun historyDayLabel(millis: Long): String {
 }
 
 /**
- * Anime = fonte ANIME ou ANIMEFIRE (1.3.5); tudo o resto (MangaFlix,
- * Manhastro, Vegitoons, ...) é mangá.
+ * Anime = fonte ANIMEFIRE (1.3.6): a fonte Animes Online (ANIME) foi
+ * removida; tudo o resto (MangaFlix, Manhastro, Vegitoons, ...) é mangá.
  */
 private fun FavoriteEntity.isAnime(): Boolean =
-    SourceId.fromName(source) == SourceId.ANIME ||
-        SourceId.fromName(source) == SourceId.ANIMEFIRE
+    SourceId.fromName(source) == SourceId.ANIMEFIRE
 
 private fun HistoryEntity.isAnime(): Boolean =
-    SourceId.fromName(source) == SourceId.ANIME ||
-        SourceId.fromName(source) == SourceId.ANIMEFIRE
+    SourceId.fromName(source) == SourceId.ANIMEFIRE
 
 /** Separação Mangás × Animes (1.3.1), antes de qualquer outro filtro. */
 private fun List<FavoriteEntity>.filterKind(kind: LibraryKind): List<FavoriteEntity> =
