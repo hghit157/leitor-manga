@@ -326,7 +326,7 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             val heights = player.currentTracks.groups
                 .filter { it.type == C.TRACK_TYPE_VIDEO }
                 .flatMap { group ->
-                    (0 until group.length).map { group.getFormat(it).height }
+                    (0 until group.length).map { group.getTrackFormat(it).height }
                 }
                 .filter { it > 0 }
                 .distinct()
