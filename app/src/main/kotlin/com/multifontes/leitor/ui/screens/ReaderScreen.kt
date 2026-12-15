@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -25,18 +24,20 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,8 +68,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -298,10 +303,11 @@ fun ReaderScreen(
     var brightness by remember {
         mutableFloatStateOf(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
     }
-    // Painel de brilho e diálogos da barra lateral / lista de capítulos.
+    // Painel de brilho e diálogos da barra lateral; o painel inferior
+    // "Capítulos" do mockup v2 começa expandido (lista visível).
     var brightnessPanelOpen by remember { mutableStateOf(false) }
     var readerSettingsOpen by remember { mutableStateOf(false) }
-    var chaptersOpen by remember { mutableStateOf(false) }
+    var chaptersExpanded by remember { mutableStateOf(true) }
 
     // Aplica o brilho na janela da Activity e repõe o brilho do sistema
     // ao sair da tela (o onDispose corre quando a composição sai).
@@ -482,13 +488,15 @@ fun ReaderScreen(
                     }
                 }
 
-                // Barra superior: voltar + título do capítulo + contador.
+                // Barra superior (mockup v2): título da obra em negrito à
+                // esquerda e "Cap. N" à direita; o contador de páginas
+                // vive no painel inferior.
                 if (barsVisible) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.7f))
+                            .background(Color(0xFF1E1E33))
                             .padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -500,41 +508,40 @@ fun ReaderScreen(
                             )
                         }
                         Text(
-                            text = chapterTitle(viewModel.chapter),
+                            text = viewModel.work?.title?.takeIf { it.isNotBlank() }
+                                ?: chapterTitle(viewModel.chapter),
                             color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        // Lista rápida de capítulos (só se houver capítulos carregados).
-                        if (WorkStore.chapters.isNotEmpty()) {
-                            IconButton(onClick = { chaptersOpen = true }) {
-                                Icon(
-                                    imageVector = Icons.Filled.List,
-                                    contentDescription = "Capítulos",
-                                    tint = Color.White,
-                                )
-                            }
+                        viewModel.chapter?.let { chapter ->
+                            Text(
+                                text = "Cap. ${formatChapterNumber(chapter.number)}",
+                                color = Color(0xFF9A9AB0),
+                                fontSize = 16.sp,
+                                modifier = Modifier.padding(end = 16.dp),
+                            )
                         }
-                        Text(
-                            text = stringResource(R.string.reader_page_of, currentPage + 1, totalPages),
-                            color = Color.White,
-                            modifier = Modifier.padding(end = 12.dp),
-                        )
                     }
                 }
 
-                // Barra lateral de ferramentas (1.3.5): aparece e some com as barras.
+                // Barra lateral de ferramentas (mockup v2): pílula azul-escura
+                // flutuante à direita, logo abaixo da barra superior — sol
+                // (brilho) e engrenagem (ajustes) em verde-água, seta curva
+                // (direção) e lupa (zoom) em branco. Aparece e some com as barras.
                 if (barsVisible) {
                     Column(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 8.dp),
+                            .align(Alignment.TopEnd)
+                            .padding(top = 76.dp, end = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Column(
                             modifier = Modifier.background(
-                                Color.Black.copy(alpha = 0.75f),
+                                Color(0xFF1E1E33).copy(alpha = 0.95f),
                                 shape = RoundedCornerShape(16.dp),
                             ),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -549,11 +556,7 @@ fun ReaderScreen(
                                 Icon(
                                     imageVector = Icons.Filled.WbSunny,
                                     contentDescription = "Brilho",
-                                    tint = if (brightness == WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
-                                        Color.White
-                                    } else {
-                                        Color(0xFF4DD0C4)
-                                    },
+                                    tint = Color(0xFF4DD0C4),
                                 )
                             }
                             HorizontalDivider(
@@ -567,9 +570,9 @@ fun ReaderScreen(
                                 )
                             }) {
                                 Icon(
-                                    imageVector = Icons.Filled.SwapHoriz,
+                                    imageVector = Icons.AutoMirrored.Filled.Undo,
                                     contentDescription = stringResource(R.string.settings_reading_direction),
-                                    tint = if (isRtl) Color(0xFF4DD0C4) else Color.White,
+                                    tint = Color.White.copy(alpha = 0.85f),
                                 )
                             }
                             HorizontalDivider(
@@ -579,9 +582,9 @@ fun ReaderScreen(
                             // Zoom: alterna o mesmo estado do duplo toque (1x ↔ 2x).
                             IconButton(onClick = { zoomed = !zoomed }) {
                                 Icon(
-                                    imageVector = Icons.Filled.ZoomIn,
+                                    imageVector = Icons.Filled.Search,
                                     contentDescription = "Zoom",
-                                    tint = if (zoomed) Color(0xFF4DD0C4) else Color.White,
+                                    tint = Color.White.copy(alpha = 0.85f),
                                 )
                             }
                             HorizontalDivider(
@@ -593,7 +596,7 @@ fun ReaderScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Settings,
                                     contentDescription = "Ajustes de leitura",
-                                    tint = Color.White,
+                                    tint = Color(0xFF4DD0C4),
                                 )
                             }
                         }
@@ -653,15 +656,112 @@ fun ReaderScreen(
                     }
                 }
 
-                // Barra inferior: slider + anterior/próximo capítulo.
+                // Painel inferior "Capítulos" (mockup v2 aprovado): cabeçalho
+                // recolhível com a lista de capítulos (atual destacado em
+                // verde-água com visto, os outros com seta), slider de
+                // páginas com "N / total", Anterior/Próximo e a pílula do
+                // próximo capítulo. Substitui a barra inferior da 1.3.5 e
+                // o diálogo de lista rápida de capítulos.
                 if (barsVisible) {
+                    val prev = viewModel.previousChapter()
+                    val next = viewModel.nextChapter()
+                    val chaptersDesc = WorkStore.chapters.sortedByDescending { it.number }
+                    val currentIndex = chaptersDesc.indexOfFirst {
+                        it.number == viewModel.chapter?.number
+                    }
+                    // Janela de 4 capítulos a partir do atual (o atual no topo).
+                    val visibleChapters = if (currentIndex >= 0) {
+                        chaptersDesc.drop(currentIndex).take(4)
+                    } else {
+                        chaptersDesc.take(4)
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.7f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .background(
+                                Color(0xFF1E1E33),
+                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Capítulos",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { chaptersExpanded = !chaptersExpanded }) {
+                                Icon(
+                                    imageVector = if (chaptersExpanded) {
+                                        Icons.Filled.KeyboardArrowDown
+                                    } else {
+                                        Icons.Filled.KeyboardArrowUp
+                                    },
+                                    contentDescription = if (chaptersExpanded) {
+                                        "Recolher capítulos"
+                                    } else {
+                                        "Expandir capítulos"
+                                    },
+                                    tint = Color(0xFF4DD0C4),
+                                )
+                            }
+                        }
+                        if (chaptersExpanded) {
+                            val currentNumber = viewModel.chapter?.number
+                            visibleChapters.forEach { chapter ->
+                                val isCurrent = chapter.number == currentNumber
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .background(
+                                            if (isCurrent) Color(0xFF237A71) else Color(0xFF2C2C44),
+                                            shape = RoundedCornerShape(12.dp),
+                                        )
+                                        .clickable { viewModel.loadChapter(chapter) }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Cap. ${formatChapterNumber(chapter.number)}",
+                                        color = if (isCurrent) Color(0xFFB8F1E8) else Color.White,
+                                        fontSize = 16.sp,
+                                        fontWeight = if (isCurrent) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isCurrent) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color(0xFF7DE3D6),
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.ChevronRight,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.6f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${currentPage + 1} / $totalPages",
+                            color = Color(0xFF9A9AB0),
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
                         Slider(
                             value = currentPage.toFloat(),
                             onValueChange = { value ->
@@ -673,36 +773,58 @@ fun ReaderScreen(
                                 // (Feito via LaunchedEffect acima pelo currentPage.)
                             },
                             valueRange = 0f..(totalPages - 1).coerceAtLeast(0).toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF4DD0C4),
+                                activeTrackColor = Color(0xFF4DD0C4),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                            ),
                         )
-                        val prev = viewModel.previousChapter()
-                        val next = viewModel.nextChapter()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(
+                            Button(
                                 onClick = { prev?.let { viewModel.loadChapter(it) } },
                                 enabled = prev != null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2C2C44),
+                                    contentColor = Color.White,
+                                    disabledContainerColor = Color(0xFF2C2C44).copy(alpha = 0.5f),
+                                    disabledContentColor = Color.White.copy(alpha = 0.4f),
+                                ),
+                                shape = RoundedCornerShape(20.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.ChevronLeft,
-                                    contentDescription = stringResource(R.string.reader_prev_chapter),
-                                    tint = Color.White,
+                                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = "Anterior", fontWeight = FontWeight.Bold)
                             }
                             Text(
                                 text = stringResource(R.string.reader_page_of, currentPage + 1, totalPages),
-                                color = Color.White,
+                                color = Color(0xFF9A9AB0),
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f),
                             )
-                            IconButton(
+                            TextButton(
                                 onClick = { next?.let { viewModel.loadChapter(it) } },
                                 enabled = next != null,
                             ) {
+                                Text(
+                                    text = "Próximo",
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
+                                    imageVector = Icons.AutoMirrored.Filled.Redo,
                                     contentDescription = stringResource(R.string.reader_next_chapter),
                                     tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -710,16 +832,29 @@ fun ReaderScreen(
                         if (next != null) {
                             OutlinedButton(
                                 onClick = { viewModel.loadChapter(next) },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = Color(0xFF4DD0C4),
+                                ),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    Color(0xFF4DD0C4),
+                                ),
+                                shape = RoundedCornerShape(20.dp),
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
-                                    .padding(top = 4.dp),
+                                    .padding(top = 8.dp),
                             ) {
                                 Text(
-                                    text = "Próximo capítulo: " + stringResource(
-                                        R.string.reader_chapter_number,
-                                        next.number.toString(),
-                                    ),
+                                    text = "Próximo capítulo: Cap. ${formatChapterNumber(next.number)}",
                                     color = Color(0xFF4DD0C4),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4DD0C4),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -800,56 +935,6 @@ fun ReaderScreen(
                     )
                 }
 
-                // Lista rápida de capítulos (dados reais do WorkStore):
-                // capítulo atual destacado; tocar salta para esse capítulo.
-                if (chaptersOpen) {
-                    val chapters = WorkStore.chapters.sortedByDescending { it.number }
-                    val currentNumber = viewModel.chapter?.number
-                    AlertDialog(
-                        onDismissRequest = { chaptersOpen = false },
-                        title = { Text(text = "Capítulos") },
-                        text = {
-                            LazyColumn(modifier = Modifier.height(400.dp)) {
-                                items(chapters, key = { it.number }) { chapter ->
-                                    val isCurrent = chapter.number == currentNumber
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(
-                                                if (isCurrent) Color(0xFF2A6B64) else Color.Transparent,
-                                                shape = RoundedCornerShape(12.dp),
-                                            )
-                                            .clickable {
-                                                chaptersOpen = false
-                                                viewModel.loadChapter(chapter)
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = chapterTitle(chapter),
-                                            color = Color.White,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (isCurrent) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = null,
-                                                tint = Color(0xFF4DD0C4),
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { chaptersOpen = false }) {
-                                Text(text = "Fechar")
-                            }
-                        },
-                    )
-                }
             }
         }
     }
@@ -903,11 +988,15 @@ private fun ReaderOptionRow(label: String, selected: Boolean, onClick: () -> Uni
     }
 }
 
+/** "52.0" → "52", "52.5" fica "52.5" (mesma regra da DetailsScreen). */
+private fun formatChapterNumber(number: Float): String =
+    if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
+
 /** Título exibido na barra superior: "Capítulo N — nome" ou só o nome/número. */
 @Composable
 private fun chapterTitle(chapter: Chapter?): String {
     if (chapter == null) return stringResource(R.string.reader_title)
     val name = chapter.name.takeIf { it.isNotBlank() }
-    val chapterLabel = stringResource(R.string.reader_chapter_number, chapter.number.toString())
+    val chapterLabel = stringResource(R.string.reader_chapter_number, formatChapterNumber(chapter.number))
     return if (name != null) "$chapterLabel — $name" else chapterLabel
 }

@@ -32,7 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
@@ -41,6 +40,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -75,6 +76,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
 import com.multifontes.leitor.data.api.AnimeFireApi
@@ -104,7 +106,9 @@ import kotlinx.coroutines.launch
 // tempos, tela cheia, "Pular abertura" (só dentro da abertura, quando
 // a API devolve introStartSec/introEndSec), "Baixar" (só com mp4Url),
 // seletor de idioma (Legendado/Dublado, quando a API traz os dois
-// áudios) e seletor de qualidade (Auto + variantes do manifest HLS).
+// áudios) e seletor de qualidade (sempre visível com stream AnimeFire:
+// Auto + alturas das faixas de vídeo do próprio ExoPlayer, com as
+// variantes do manifest HLS como fallback).
 // Trocar de episódio, idioma ou qualidade mantém o ponto do vídeo
 // (idioma/qualidade) ou recomeça do zero (episódio novo).
 // Sem Cast: não há Cast SDK no app e não dá para testar sem um
@@ -174,7 +178,17 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     // do player).
     var resumePositionMs by remember { mutableStateOf(0L) }
     // Índice da opção de qualidade ativa (0 = Auto, a URL-mestra HLS).
+    // Só vale para o caminho de fallback (variantes da playlist); com
+    // faixas do ExoPlayer, a altura ativa é fireQualityHeight.
     var fireOptionIndex by remember { mutableStateOf(0) }
+    // Alturas de vídeo (ex. 480/720/1080) expostas pelo próprio
+    // ExoPlayer (player.currentTracks) — a fonte da verdade para a
+    // qualidade. Vazia até o player expor as faixas.
+    var fireTrackHeights by remember { mutableStateOf<List<Int>>(emptyList()) }
+    // Altura de qualidade escolhida (null = Auto). Com faixas do
+    // ExoPlayer, aplica-se no track selector; sem elas, resolve-se
+    // para a variante da playlist com essa altura.
+    var fireQualityHeight by remember { mutableStateOf<Int?>(null) }
     // true quando o áudio ativo é o dublado (false = legendado). Só
     // muda quando a API traz os dois áudios (ver availableAudios).
     var audioDubbed by remember { mutableStateOf(false) }
@@ -205,10 +219,30 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
     // ExoPlayer adaptativo) + as variantes da API (rótulo real do
     // manifest, ex. "720p (H.264)"). O idioma é outra coisa (ver os
     // chips Legendado/Dublado) — "Legendado" não é uma qualidade.
+    // Caminho de fallback: só usado quando o ExoPlayer ainda não
+    // expôs as faixas de vídeo (ver fireQualityOptions).
     val fireStreamOptions: List<AnimeFireVariant> = run {
         val fire = animeFireStream
         if (fire == null) emptyList()
         else listOf(AnimeFireVariant("Auto", fire.hlsUrl)) + fire.variants
+    }
+
+    // Opções de qualidade efetivas do menu: (altura, rótulo) — null =
+    // Auto. Fonte da verdade: as alturas das faixas de vídeo do
+    // ExoPlayer (fireTrackHeights); sem elas (player ainda sem faixas),
+    // as alturas das variantes da playlist-mestra. O botão nunca some:
+    // sem faixas nem variantes, o menu mostra só "Auto".
+    val fireQualityOptions: List<Pair<Int?, String>> = run {
+        val heights = fireTrackHeights
+        if (heights.isNotEmpty()) {
+            listOf(null to "Auto") + heights.map { it to "${it}p" }
+        } else {
+            val fire = animeFireStream
+            if (fire == null) listOf(null to "Auto")
+            else listOf(null to "Auto") + fire.variants.mapNotNull { variant ->
+                parseQualityHeight(variant.label)?.let { it to variant.label }
+            }.distinctBy { it.first }
+        }
     }
 
     // ExoPlayer próprio: criado quando há stream do AnimeFire, com os
@@ -276,7 +310,9 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
 
     // Sondagem do ExoPlayer para os controlos próprios: posição,
     // duração e a tocar/pausado, a cada 500ms. Também consome a retoma
-    // pendente de uma troca de variante (seek para a posição guardada).
+    // pendente de uma troca de variante (seek para a posição guardada)
+    // e lê as alturas das faixas de vídeo (fonte da verdade da
+    // qualidade — ver fireQualityOptions).
     LaunchedEffect(exoPlayer) {
         val player = exoPlayer ?: return@LaunchedEffect
         if (resumePositionMs > 0L) {
@@ -287,6 +323,15 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             positionMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.coerceAtLeast(0L)
             isPlaying = player.isPlaying
+            val heights = player.currentTracks.groups
+                .filter { it.type == C.TRACK_TYPE_VIDEO }
+                .flatMap { group ->
+                    (0 until group.length).map { group.getFormat(it).height }
+                }
+                .filter { it > 0 }
+                .distinct()
+                .sortedDescending()
+            if (heights != fireTrackHeights) fireTrackHeights = heights
             delay(500)
         }
     }
@@ -340,6 +385,8 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         exoReady = false
         resumePositionMs = 0L
         fireOptionIndex = 0
+        fireTrackHeights = emptyList()
+        fireQualityHeight = null
         audioDubbed = false
         positionMs = 0L
         durationMs = 0L
@@ -395,15 +442,52 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         controlsVisible = true
     }
 
-    // Troca de qualidade do AnimeFire (menu Auto + variantes): muda a
-    // URL do stream mantendo o ponto do vídeo — o player é recriado e
-    // retoma no LaunchedEffect do player.
-    fun switchFireQuality(index: Int) {
+    // Troca de qualidade do AnimeFire (menu Auto + qualidades): altura
+    // null = Auto, senão a altura em p (ex. 720). Dois caminhos:
+    //   1. Faixas do ExoPlayer expostas (fonte da verdade) e o stream
+    //      atual é a URL-mestra: impõe a altura máxima no track
+    //      selector — sem recriar o player, sem perder o ponto. Auto
+    //      limpa o limite (adaptativo livre).
+    //   2. Fallback (sem faixas): troca a URL para a variante da
+    //      playlist com essa altura, mantendo o ponto do vídeo — o
+    //      player é recriado e retoma no LaunchedEffect do player
+    //      (comportamento da 1.3.6).
+    fun switchFireQuality(height: Int?) {
+        val player = exoPlayer ?: return
+        if (height == fireQualityHeight) return
+        val selector = player.trackSelector as? DefaultTrackSelector
+        if (fireTrackHeights.isNotEmpty() && fireOptionIndex == 0 && selector != null) {
+            selector.setParameters(
+                selector.buildUponParameters().apply {
+                    if (height == null) {
+                        clearVideoSizeConstraints()
+                    } else {
+                        setMaxVideoSize(Int.MAX_VALUE, height)
+                    }
+                }.build(),
+            )
+            fireQualityHeight = height
+            playerError = null
+            controlsVisible = true
+            return
+        }
         val options = fireStreamOptions
-        if (index !in options.indices || index == fireOptionIndex) return
-        val player = exoPlayer
-        resumePositionMs = player?.currentPosition ?: positionMs
+        val index = if (height == null) {
+            0
+        } else {
+            options.indexOfFirst { parseQualityHeight(it.label) == height }
+                .takeIf { it > 0 } ?: return
+        }
+        if (index == fireOptionIndex) {
+            // Mesma URL de antes (ex. voltar a Auto com o player
+            // recriado): só sincroniza o rótulo.
+            fireQualityHeight = height
+            return
+        }
+        resumePositionMs = player.currentPosition
         fireOptionIndex = index
+        fireQualityHeight = height
+        fireTrackHeights = emptyList()
         playerError = null
         exoReady = false
         controlsVisible = true
@@ -446,6 +530,8 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
             animeFireStream = resolved
             streamForceHls = true
             fireOptionIndex = 0
+            fireTrackHeights = emptyList()
+            fireQualityHeight = null
             playerError = null
             exoReady = false
             controlsVisible = true
@@ -553,7 +639,7 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Episódio ${episode.number}" +
+                        text = "Episódio ${formatChapterNumber(episode.number)}" +
                             episode.name.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty(),
                         color = Color.White.copy(alpha = 0.7f),
                         maxLines = 1,
@@ -1012,17 +1098,17 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
 
         // Seletores do AnimeFire (só com o ExoPlayer a tocar, fora da
         // tela cheia): idioma (Legendado/Dublado, só quando a API traz
-        // os dois áudios), qualidade (Auto + variantes, só com mais de
-        // 1 variante) e "Baixar" (só com mp4Url). Sem nada disto, a
-        // linha fica escondida.
+        // os dois áudios), qualidade (SEMPRE com stream AnimeFire — Auto
+        // + qualidades das faixas do ExoPlayer, ou das variantes da
+        // playlist como fallback) e "Baixar" (só com mp4Url). Sem nada
+        // disto, a linha fica escondida.
         if (!playerFullscreen && showExoPlayer) {
             val fire = animeFireStream
-            val variants = fire?.variants.orEmpty()
             val mp4 = fire?.mp4Url
             val audios = fire?.availableAudios.orEmpty()
             val showAudio = audios.any { it == "dublado" } &&
                 audios.any { it != "dublado" }
-            if (showAudio || variants.size > 1 || mp4 != null) {
+            if (showAudio || fire != null || mp4 != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1050,22 +1136,24 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                             }
                         }
                     }
-                    if (variants.size > 1) {
-                        val currentLabel = fireStreamOptions
-                            .getOrNull(fireOptionIndex)?.label
-                            ?.takeIf { it.isNotBlank() }
-                            ?: "Auto"
-                        // Qualidade: menu explícito (Auto + variantes
-                        // com o rótulo real do manifest). Trocar mantém
-                        // o ponto do vídeo (ver switchFireQuality).
+                    // Qualidade (1.3.7): SEMPRE visível com stream
+                    // AnimeFire — mesmo com 0–1 variantes, o menu
+                    // mostra pelo menos "Auto". As opções vêm das
+                    // faixas do ExoPlayer (fonte da verdade) ou, sem
+                    // elas, das variantes da playlist (ver
+                    // fireQualityOptions). Rótulo "Qualidade" com
+                    // ícone próprio (Tune) — o ícone de legenda
+                    // (ClosedCaption) saía confundido com legendas.
+                    if (fire != null) {
+                        val currentLabel = fireQualityHeight?.let { "${it}p" } ?: "Auto"
                         Box {
                             OutlinedButton(onClick = { qualityMenuExpanded = true }) {
                                 Icon(
-                                    imageVector = Icons.Filled.ClosedCaption,
+                                    imageVector = Icons.Filled.Tune,
                                     contentDescription = null,
                                 )
                                 Text(
-                                    text = currentLabel,
+                                    text = "Qualidade: $currentLabel",
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
                             }
@@ -1073,12 +1161,12 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                                 expanded = qualityMenuExpanded,
                                 onDismissRequest = { qualityMenuExpanded = false },
                             ) {
-                                fireStreamOptions.forEachIndexed { index, option ->
+                                fireQualityOptions.forEach { (height, label) ->
                                     DropdownMenuItem(
-                                        text = { Text(text = option.label) },
+                                        text = { Text(text = label) },
                                         onClick = {
                                             qualityMenuExpanded = false
-                                            switchFireQuality(index)
+                                            switchFireQuality(height)
                                         },
                                     )
                                 }
@@ -1169,7 +1257,7 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                     )
                 }
                 Text(
-                    text = "Episódio ${episode.number}",
+                    text = "Episódio ${formatChapterNumber(episode.number)}",
                     color = Color.White,
                 )
                 IconButton(
@@ -1213,6 +1301,18 @@ private fun buildStreamMediaItem(url: String, forceHls: Boolean): MediaItem =
     MediaItem.Builder().setUri(url).apply {
         mimeForStreamUrl(url, forceHls)?.let { setMimeType(it) }
     }.build()
+
+/** "52.0" → "52"; "52.5" fica "52.5" (mesma regra das outras telas). */
+private fun formatChapterNumber(number: Float): String =
+    if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
+
+/**
+ * Altura em p de um rótulo de variante ("720p (H.264)" -> 720;
+ * "Auto" -> null). Usado para mapear as variantes da playlist para
+ * as opções do menu de qualidade e para a escolha no fallback.
+ */
+private fun parseQualityHeight(label: String): Int? =
+    Regex("""(\d+)p""").find(label)?.groupValues?.get(1)?.toIntOrNull()
 
 /**
  * "754000" -> "12:34"; com horas, "1:02:03". Tempos dos controlos

@@ -6,9 +6,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,45 +23,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -75,16 +63,13 @@ import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.db.DownloadedChapterEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
-import com.multifontes.leitor.db.ProgressEntity
 import com.multifontes.leitor.db.genreList
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
 import com.multifontes.leitor.ui.nav.WorkStore
 import com.multifontes.leitor.ui.nav.workKey
-import com.multifontes.leitor.ui.theme.Accent
 import com.multifontes.leitor.ui.theme.Primary
-import com.multifontes.leitor.ui.theme.Secondary
 import com.multifontes.leitor.ui.theme.Surface
 import com.multifontes.leitor.ui.theme.SurfaceVariant
 import kotlinx.coroutines.async
@@ -92,8 +77,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Calendar
-import kotlin.math.roundToInt
+
+/** Verde-água do mockup da Início (botão do destaque, barras de progresso, "Ver tudo"). */
+private val Teal = Color(0xFF14B8A6)
 
 data class HomeUiState(
     val isLoading: Boolean = true,
@@ -102,7 +88,7 @@ data class HomeUiState(
     val latest: List<Work> = emptyList(),
     val continuing: List<ProgressEntity> = emptyList(),
     val historyByKey: Map<String, HistoryEntity> = emptyMap(),
-    /** Favoritos (para Recomendados e Estatísticas) e progresso completo (Estatísticas). */
+    /** Favoritos (para Recomendados, Em andamento e Estatísticas) e progresso completo (Estatísticas). */
     val favorites: List<FavoriteEntity> = emptyList(),
     val allProgress: List<ProgressEntity> = emptyList(),
     val downloads: List<DownloadedChapterEntity> = emptyList(),
@@ -114,9 +100,6 @@ data class HomeUiState(
  */
 private fun isAnimeSource(source: String): Boolean =
     SourceId.fromName(source) == SourceId.ANIMEFIRE
-
-/** Chave "filter" das preferências da Biblioteca — espelha a KEY_FILTER privada da LibraryScreen. */
-private const val LIBRARY_FILTER_KEY = "filter"
 
 class HomeViewModel(private val repository: LibraryRepository) : ViewModel() {
 
@@ -178,12 +161,48 @@ class HomeViewModel(private val repository: LibraryRepository) : ViewModel() {
     }
 }
 
-private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-    in 5..11 -> "Bom dia"
-    in 12..17 -> "Boa tarde"
-    else -> "Boa noite"
+/** "457.0" → "457", "52.5" fica "52.5" (mesma regra da DetailsScreen). */
+private fun formatChapterNumber(number: Float): String =
+    if (number == number.toInt().toFloat()) number.toInt().toString() else number.toString()
+
+/**
+ * Fração lida de um progresso: capítulo atual / total conhecido
+ * (total de capítulos do favorito, ou totalPages para anime).
+ * 0f quando o total é desconhecido.
+ */
+private fun progressFraction(progress: ProgressEntity, totalChapters: Int): Float {
+    val totalKnown = if (isAnimeSource(progress.source)) progress.totalPages else totalChapters
+    return if (totalKnown > 0) {
+        (progress.chapterNumber / totalKnown.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 }
 
+private fun FavoriteEntity.toWork(): Work = Work(
+    id = workKey.substringAfter(":"),
+    source = SourceId.fromName(source),
+    title = title,
+    coverUrl = coverUrl,
+    description = "",
+    genres = emptyList(),
+    status = "",
+    detailUrl = "",
+    extraInfo = "",
+    totalChapters = totalChapters
+)
+
+/**
+ * Início variante C — "Ousada" (1.3.7, mockup aprovado): título "Início" +
+ * sino + avatar; hero "EM DESTAQUE" com a arte em cima e título/géneros +
+ * botão teal "Continuar lendo" no painel de baixo; "Continuar lendo" em
+ * cartões horizontais de largura total (capa à esquerda, "Cap. N, X%" +
+ * barra de progresso); "Populares no MangaFlix" em 3 capas grandes;
+ * "Em andamento" em 3 mini-cartões com título, % e barra; "Recomendados
+ * para você" em 3 capas grandes com o título sobre a capa. Sem selo de
+ * nota/estrelas nos Recomendados — o modelo Work não tem avaliação (1.3.5).
+ * A bottom nav vive no NavGraph, fora deste ficheiro.
+ */
 @Composable
 fun HomeScreen(navController: NavController, repository: LibraryRepository) {
     val factory = remember(repository) {
@@ -195,8 +214,6 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
     }
     val viewModel: HomeViewModel = viewModel(factory = factory)
     val state by viewModel.state.collectAsState()
-    val context = LocalContext.current
-    var showStats by remember { mutableStateOf(false) }
 
     fun openWork(work: Work) {
         WorkStore.work = work
@@ -205,19 +222,21 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
         navController.navigate(Routes.DETAILS)
     }
 
-    /**
-     * Abre a Biblioteca já com um filtro aplicado: a LibraryScreen lê as
-     * preferências "library_prefs" ao abrir (mesmo mecanismo que a
-     * DetailsScreen usa para o género pedido). filterName null = não mexe
-     * no filtro guardado.
-     */
-    fun openLibrary(filterName: String?, expandFilters: Boolean) {
-        val prefs = context.getSharedPreferences(LIBRARY_PREFS, Context.MODE_PRIVATE)
-        val editor = prefs.edit()
-        if (filterName != null) editor.putString(LIBRARY_FILTER_KEY, filterName)
-        editor.putBoolean(KEY_FILTERS_EXPANDED, expandFilters)
-        editor.apply()
-        navController.navigate(Routes.LIBRARY)
+    fun openHistoryWork(progress: ProgressEntity) {
+        val hist = state.historyByKey[progress.workKey] ?: return
+        openWork(
+            Work(
+                id = hist.workKey.substringAfter(":"),
+                source = SourceId.fromName(hist.source),
+                title = hist.title,
+                coverUrl = hist.coverUrl,
+                description = "",
+                genres = emptyList(),
+                status = "",
+                detailUrl = hist.detailUrl,
+                extraInfo = ""
+            )
+        )
     }
 
     // Recomendados: populares com géneros em comum com os favoritos; sem
@@ -238,55 +257,81 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
             emptyList()
         }
         if (byGenre.isNotEmpty()) {
-            byGenre.take(6)
+            byGenre.take(3)
         } else {
-            state.manhastroPopular.filter { it.workKey() !in favoriteKeys }.take(6)
+            state.manhastroPopular.filter { it.workKey() !in favoriteKeys }.take(3)
         }
     }
-    // Total de capítulos conhecido por obra (favoritos), para a barra de
-    // "Continuar lendo" ser capítulo/total em vez de página/capítulo.
+    // Total de capítulos conhecido por obra (favoritos), para as barras de
+    // "Continuar lendo" e "Em andamento" serem capítulo/total.
     val totalChaptersByKey = remember(state.favorites) {
         state.favorites.associate { it.workKey to it.totalChapters }
     }
-
-    if (showStats) {
-        StatsDialog(
-            favorites = state.favorites,
-            allProgress = state.allProgress,
-            downloads = state.downloads,
-            onDismiss = { showStats = false }
-        )
+    val progressByKey = remember(state.allProgress) {
+        state.allProgress.associateBy { it.workKey }
+    }
+    // Em andamento: favoritos com progresso, ainda não concluídos, os mais
+    // recentes primeiro (3, como no mockup).
+    val inProgress = remember(state.favorites, state.allProgress) {
+        state.favorites.mapNotNull { favorite ->
+            val progress = progressByKey[favorite.workKey] ?: return@mapNotNull null
+            if (isWorkCompleted(favorite, progress)) null else favorite to progress
+        }.sortedByDescending { (_, progress) -> progress.updatedAt }.take(3)
+    }
+    // Continuar lendo: só os 3 primeiros com capa/título no histórico.
+    val continuingTop = remember(state.continuing, state.historyByKey) {
+        state.continuing.filter { state.historyByKey.containsKey(it.workKey) }.take(3)
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp)
     ) {
-        // Cartão "Sobre": discreto, com a Alice.
-        item { AboutCard() }
-
-        // Topo: saudação + nome do app estilizado.
+        // Topo: "Início" + sino + avatar (a foto é a capa do app).
         item {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = greeting(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Início",
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = buildAnnotatedString {
-                        append("Otaku Life")
-                        withStyle(SpanStyle(color = Secondary, fontWeight = FontWeight.ExtraBold)) {
-                            append(".")
-                        }
-                    },
-                    style = MaterialTheme.typography.displayMedium
-                )
-                Text(
-                    text = "Mangás, manhwas e animes num só lugar",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // Sino: não há sistema de notificações; abre a Biblioteca
+                // (histórico/atividade). Avatar abre os Ajustes.
+                IconButton(onClick = { navController.navigate(Routes.LIBRARY) }) {
+                    Icon(
+                        Icons.Filled.Notifications,
+                        contentDescription = "Notificações",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(2.dp, Teal, CircleShape)
+                        .clickable { navController.navigate(Routes.SETTINGS) }
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.alice_full),
+                        contentDescription = "Perfil",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Teal)
+                            .border(1.5.dp, Surface, CircleShape)
+                    )
+                }
             }
         }
 
@@ -309,188 +354,106 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
                 }
             }
             else -> {
-                // Continuar lendo.
-                if (state.continuing.isNotEmpty()) {
-                    item { SectionHeader(title = "Continuar lendo") }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(state.continuing) { progress ->
-                                ContinueCard(
-                                    progress = progress,
-                                    history = state.historyByKey[progress.workKey],
-                                    totalChapters = totalChaptersByKey[progress.workKey] ?: 0
-                                ) {
-                                    // Abre os detalhes; de lá o botão "Continuar" retoma o capítulo.
-                                    val hist = state.historyByKey[progress.workKey]
-                                    if (hist != null) {
-                                        openWork(
-                                            Work(
-                                                id = hist.workKey.substringAfter(":"),
-                                                source = SourceId.fromName(hist.source),
-                                                title = hist.title,
-                                                coverUrl = hist.coverUrl,
-                                                description = "",
-                                                genres = emptyList(),
-                                                status = "",
-                                                detailUrl = hist.detailUrl,
-                                                extraInfo = ""
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Destaque: primeira obra popular do MangaFlix, em card grande.
+                // Destaque (variante C): arte grande em cima com o selo
+                // "EM DESTAQUE"; em baixo, título + géneros à esquerda e
+                // o botão teal "Continuar lendo" à direita.
                 val highlight = state.mangaFlixPopular.firstOrNull()
                 if (highlight != null) {
-                    item { SectionHeader(title = "Destaque") }
                     item {
-                        Card(
-                            shape = RoundedCornerShape(20.dp),
-                            colors = CardDefaults.cardColors(containerColor = Surface),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        HeroCard(
+                            work = highlight,
+                            onClick = { openWork(highlight) }
+                        )
+                    }
+                }
+
+                // Continuar lendo: cartões horizontais de largura total
+                // (capa à esquerda, "Cap. N, X%" + barra de progresso).
+                if (continuingTop.isNotEmpty()) {
+                    item {
+                        HomeSectionHeader(
+                            title = "Continuar lendo",
+                            onSeeAll = { navController.navigate(Routes.LIBRARY) }
+                        )
+                    }
+                    continuingTop.forEach { progress ->
+                        item {
+                            ContinueReadingRow(
+                                progress = progress,
+                                history = state.historyByKey[progress.workKey],
+                                totalChapters = totalChaptersByKey[progress.workKey] ?: 0,
+                                onClick = { openHistoryWork(progress) }
+                            )
+                        }
+                    }
+                }
+
+                // Populares no MangaFlix: 3 capas grandes em fila, sem
+                // texto por baixo (os títulos vêm na própria arte).
+                if (state.mangaFlixPopular.isNotEmpty()) {
+                    item {
+                        HomeSectionHeader(
+                            title = "Populares no MangaFlix",
+                            onSeeAll = { navController.navigate(Routes.SEARCH) }
+                        )
+                    }
+                    item {
+                        CoverRow(
+                            works = state.mangaFlixPopular.take(3),
+                            onClick = { work -> openWork(work) }
+                        )
+                    }
+                }
+
+                // Em andamento: 3 mini-cartões com título, % e barra.
+                if (inProgress.isNotEmpty()) {
+                    item {
+                        HomeSectionHeader(
+                            title = "Em andamento",
+                            onSeeAll = { navController.navigate(Routes.LIBRARY) }
+                        )
+                    }
+                    item {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .clickable { openWork(highlight) }
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box {
-                                AsyncImage(
-                                    model = highlight.coverUrl,
-                                    contentDescription = "Capa de ${highlight.title}",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(220.dp)
-                                        .background(SurfaceVariant)
+                            inProgress.forEach { (favorite, progress) ->
+                                InProgressMiniCard(
+                                    favorite = favorite,
+                                    progress = progress,
+                                    onClick = { openWork(favorite.toWork()) },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(220.dp)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(
-                                                    Color.Transparent,
-                                                    Color(0xCC0D0D17),
-                                                    Color(0xFF0D0D17)
-                                                )
-                                            )
-                                        )
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(16.dp)
-                                ) {
-                                    Text(
-                                        text = "EM DESTAQUE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Accent
-                                    )
-                                    Text(
-                                        text = highlight.title,
-                                        style = MaterialTheme.typography.headlineMedium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (highlight.genres.isNotEmpty()) {
-                                        Text(
-                                            text = highlight.genres.take(3).joinToString(" • "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
                 }
 
-                // Atalhos rápidos: botões reais para a Biblioteca.
-                // Downloads abre-a com o filtro "Só baixados"; Categorias
-                // abre-a com a secção de filtros expandida; Histórico não
-                // tem deep-link (a aba é estado local da LibraryScreen),
-                // por isso abre a Biblioteca normal; Estatísticas abre o
-                // diálogo com as contagens reais do repositório.
-                item { SectionHeader(title = "Atalhos rápidos") }
-                item {
-                    QuickShortcuts(
-                        onDownloads = { openLibrary("DOWNLOADED", true) },
-                        onHistory = { navController.navigate(Routes.LIBRARY) },
-                        onCategories = { openLibrary(null, true) },
-                        onStats = { showStats = true }
-                    )
-                }
-
-                // Populares por fonte.
-                if (state.mangaFlixPopular.isNotEmpty()) {
-                    item { SectionHeader(title = "Populares no MangaFlix") }
+                // Recomendados: 3 capas grandes com o título sobre a capa.
+                // Sem selo de nota — não há dados de avaliação no Work.
+                if (recommended.isNotEmpty()) {
                     item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(state.mangaFlixPopular) { work ->
-                                WorkCard(work = work, onClick = { openWork(work) }, modifier = Modifier.width(120.dp))
-                            }
-                        }
+                        HomeSectionHeader(
+                            title = "Recomendados para você",
+                            onSeeAll = { navController.navigate(Routes.SEARCH) }
+                        )
                     }
-                }
-                if (state.manhastroPopular.isNotEmpty()) {
-                    item { SectionHeader(title = "Populares no Manhastro") }
                     item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(state.manhastroPopular) { work ->
-                                WorkCard(work = work, onClick = { openWork(work) }, modifier = Modifier.width(120.dp))
-                            }
-                        }
-                    }
-                }
-
-                // Atualizações: os itens de "Lançamentos" já carregados,
-                // com selo NOVO por cima da capa.
-                if (state.latest.isNotEmpty()) {
-                    item { SectionHeader(title = "Atualizações") }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(state.latest) { work ->
-                                WorkCard(
+                            recommended.forEach { work ->
+                                RecommendedCard(
                                     work = work,
                                     onClick = { openWork(work) },
-                                    modifier = Modifier.width(120.dp),
-                                    badgeText = "NOVO"
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // Recomendados: sem selo de nota/estrelas — não há dados
-                // de avaliação no modelo Work.
-                if (recommended.isNotEmpty()) {
-                    item { SectionHeader(title = "Recomendados para você") }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(recommended) { work ->
-                                WorkCard(work = work, onClick = { openWork(work) }, modifier = Modifier.width(120.dp))
                             }
                         }
                     }
@@ -500,107 +463,161 @@ fun HomeScreen(navController: NavController, repository: LibraryRepository) {
     }
 }
 
-/** Cartão "Sobre" discreto no topo da Home: imagem da Alice, nome do app e versão. */
+/** Título de secção: título à esquerda, "Ver tudo ›" em teal à direita. */
 @Composable
-private fun AboutCard() {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Surface),
-        modifier = Modifier
+private fun HomeSectionHeader(
+    title: String,
+    onSeeAll: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(id = R.drawable.alice_full),
-                contentDescription = "Alice",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceVariant)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        if (onSeeAll != null) {
+            Text(
+                text = "Ver tudo ›",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Teal,
+                modifier = Modifier.clickable(onClick = onSeeAll)
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "Otaku Life",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+        }
+    }
+}
+
+/**
+ * Hero da variante C: arte grande em cima com o selo "EM DESTAQUE" e,
+ * em baixo, título + géneros à esquerda e o botão teal à direita.
+ */
+@Composable
+private fun HeroCard(
+    work: Work,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Column {
+            Box {
+                AsyncImage(
+                    model = work.coverUrl,
+                    contentDescription = "Capa de ${work.title}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .background(SurfaceVariant)
                 )
                 Text(
-                    text = "Versão 1.3.5",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "EM DESTAQUE",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Teal,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
                 )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = work.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (work.genres.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = work.genres.take(3).joinToString(" • "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Button(
+                    onClick = onClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Teal,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Text("Continuar lendo")
+                }
             }
         }
     }
 }
 
 /**
- * Card horizontal de "Continuar lendo": capa, capítulo/episódio e barra
- * de progresso capítulo/total (quando o total é conhecido; sem total,
- * mostra só o capítulo atual, sem barra). Tempo restante estimado:
- * páginas restantes × 20 s; para anime mostra o próximo episódio.
+ * Cartão horizontal de "Continuar lendo" (variante C): capa à esquerda,
+ * título, "Cap. N, X%" (ou "Ep. N, X%" para anime) e barra de progresso.
  */
 @Composable
-private fun ContinueCard(
+private fun ContinueReadingRow(
     progress: ProgressEntity,
     history: HistoryEntity?,
     totalChapters: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isAnime = isAnimeSource(progress.source)
-    val chapterNumber = progress.chapterNumber
-    // Total conhecido: capítulos (mangá) ou episódios (anime, totalPages).
-    val totalKnown = if (isAnime) progress.totalPages else totalChapters
-    val fraction = if (totalKnown > 0) {
-        (chapterNumber / totalKnown.toFloat()).coerceIn(0f, 1f)
+    val fraction = progressFraction(progress, totalChapters)
+    val chapterLabel = if (isAnime) {
+        "Ep. ${formatChapterNumber(progress.chapterNumber)}"
     } else {
-        0f
+        "Cap. ${formatChapterNumber(progress.chapterNumber)}"
     }
-    // Páginas restantes: o resto do capítulo atual + os capítulos que
-    // faltam, estimados com as páginas do capítulo atual (totalPages).
-    // 20 s por página; arredondado para minutos, mínimo 1.
-    val remainingText: String? = if (isAnime) {
-        null
-    } else if (totalChapters > 0 && progress.totalPages > 0) {
-        val pagesLeft = (totalChapters - chapterNumber) * progress.totalPages +
-            (progress.totalPages - progress.pageIndex - 1)
-        val minutes = ((pagesLeft * 20) / 60f).roundToInt().coerceAtLeast(1)
-        "~$minutes min restantes"
+    val progressLabel = if (fraction > 0f) {
+        "$chapterLabel, ${(fraction * 100).toInt()}%"
     } else {
-        null
-    }
-    val bottomText = when {
-        isAnime -> {
-            if (progress.totalPages > 0 && chapterNumber >= progress.totalPages) {
-                "Concluído"
-            } else {
-                "Próximo: EP ${chapterNumber.toInt() + 1}"
-            }
-        }
-        totalKnown > 0 -> {
-            val percent = (fraction * 100).toInt()
-            val time = remainingText
-            if (time != null) "$percent% · $time" else "$percent%"
-        }
-        else -> null
+        chapterLabel
     }
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Surface),
-        modifier = Modifier
-            .width(300.dp)
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .clickable(onClick = onClick)
     ) {
-        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             AsyncImage(
                 model = history?.coverUrl,
                 contentDescription = "Capa de ${history?.title ?: "obra"}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(width = 64.dp, height = 88.dp)
+                    .size(width = 96.dp, height = 64.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(SurfaceVariant)
             )
@@ -609,42 +626,25 @@ private fun ContinueCard(
                 Text(
                     text = history?.title ?: progress.workKey,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (isAnime) {
-                        if (progress.totalPages > 0) {
-                            "Episódio ${chapterNumber.toInt()} de ${progress.totalPages}"
-                        } else {
-                            "Episódio ${chapterNumber.toInt()}"
-                        }
-                    } else if (totalChapters > 0) {
-                        "Cap. ${chapterNumber.toInt()} de $totalChapters — ${progress.chapterName}"
-                    } else {
-                        "Cap. ${chapterNumber.toInt()} — ${progress.chapterName}"
-                    },
+                    text = progressLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (totalKnown > 0) {
+                if (fraction > 0f) {
                     Spacer(modifier = Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { fraction },
-                        color = Primary,
+                        color = Teal,
                         trackColor = SurfaceVariant,
                         modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                val bottom = bottomText
-                if (bottom != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = bottom,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -652,46 +652,135 @@ private fun ContinueCard(
     }
 }
 
-/** Linha de atalhos rápidos (Downloads, Histórico, Categorias, Estatísticas). */
+/** Fila de 3 capas grandes, sem texto (variante C, "Populares no MangaFlix"). */
 @Composable
-private fun QuickShortcuts(
-    onDownloads: () -> Unit,
-    onHistory: () -> Unit,
-    onCategories: () -> Unit,
-    onStats: () -> Unit
+private fun CoverRow(
+    works: List<Work>,
+    onClick: (Work) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        QuickShortcutButton(icon = Icons.Filled.Download, label = "Downloads", onClick = onDownloads)
-        QuickShortcutButton(icon = Icons.Filled.History, label = "Histórico", onClick = onHistory)
-        QuickShortcutButton(icon = Icons.Filled.GridView, label = "Categorias", onClick = onCategories)
-        QuickShortcutButton(icon = Icons.Filled.BarChart, label = "Estatísticas", onClick = onStats)
+        works.forEach { work ->
+            AsyncImage(
+                model = work.coverUrl,
+                contentDescription = "Capa de ${work.title}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(160.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SurfaceVariant)
+                    .clickable { onClick(work) }
+            )
+        }
     }
 }
 
+/**
+ * Mini-cartão de "Em andamento" (variante C): título, % e barra de
+ * progresso. Sem miniatura — o mockup só a mostra num dos três cartões.
+ */
 @Composable
-private fun QuickShortcutButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(4.dp)
+private fun InProgressMiniCard(
+    favorite: FavoriteEntity,
+    progress: ProgressEntity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAnime = isAnimeSource(favorite.source)
+    val fraction = progressFraction(progress, favorite.totalChapters)
+    val percentLabel = if (fraction > 0f) {
+        "${(fraction * 100).toInt()}%"
+    } else if (isAnime) {
+        "Ep. ${formatChapterNumber(progress.chapterNumber)}"
+    } else {
+        "Cap. ${formatChapterNumber(progress.chapterNumber)}"
+    }
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        modifier = modifier.clickable(onClick = onClick)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(Primary)
-        ) {
-            Icon(icon, contentDescription = label, tint = Color.White)
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = favorite.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.height(36.dp)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = percentLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (fraction > 0f) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    color = Teal,
+                    trackColor = SurfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(text = label, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/**
+ * Cartão de "Recomendados" (variante C): capa grande com o título sobre
+ * a parte de baixo. Sem selo de nota — o modelo Work não tem avaliação.
+ */
+@Composable
+private fun RecommendedCard(
+    work: Work,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(160.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfaceVariant)
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = work.coverUrl,
+            contentDescription = "Capa de ${work.title}",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xCC0D0D17),
+                            Color(0xFF0D0D17)
+                        )
+                    )
+                )
+        )
+        Text(
+            text = work.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(12.dp)
+        )
     }
 }
 
@@ -703,38 +792,6 @@ private fun isWorkCompleted(favorite: FavoriteEntity, progress: ProgressEntity?)
     } else {
         favorite.totalChapters > 0 && current.chapterNumber >= favorite.totalChapters
     }
-}
-
-/** Diálogo de estatísticas com contagens reais do repositório. */
-@Composable
-private fun StatsDialog(
-    favorites: List<FavoriteEntity>,
-    allProgress: List<ProgressEntity>,
-    downloads: List<DownloadedChapterEntity>,
-    onDismiss: () -> Unit
-) {
-    val progressByKey = remember(allProgress) {
-        allProgress.associateBy { it.workKey }
-    }
-    val completed = favorites.count { favorite -> isWorkCompleted(favorite, progressByKey[favorite.workKey]) }
-    val reading = favorites.count { favorite -> progressByKey.containsKey(favorite.workKey) } - completed
-    val notStarted = favorites.size - reading - completed
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Fechar") }
-        },
-        title = { Text("Estatísticas") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Favoritos: ${favorites.size}")
-                Text("Lendo: $reading")
-                Text("Concluídos: $completed")
-                Text("Não iniciados: $notStarted")
-                Text("Capítulos baixados: ${downloads.size}")
-            }
-        }
-    )
 }
 
 /** Shimmer simples: blocos com cor pulsando enquanto carrega. */

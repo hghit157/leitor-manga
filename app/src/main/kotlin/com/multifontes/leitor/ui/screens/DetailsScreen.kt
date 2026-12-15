@@ -1,6 +1,19 @@
 package com.multifontes.leitor.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import com.multifontes.leitor.ui.theme.AccentTeal
+import com.multifontes.leitor.ui.theme.Surface
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,20 +36,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -329,6 +337,17 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
     var synopsisExpanded by remember { mutableStateOf(false) }
     // Busca de capítulo/episódio (1.3.5): filtra a lista em tempo real.
     var chapterQuery by remember { mutableStateOf("") }
+    // Busca recolhida por omissão (1.3.7, variante C): o cabeçalho mostra
+    // só o ícone de busca; tocar nele abre o campo.
+    var chapterSearchVisible by remember { mutableStateOf(false) }
+    // "Notificar" (1.3.7, variante C): não há sistema de notificações no
+    // app; guarda-se só a preferência local por obra, neste ficheiro.
+    val notifyPrefs = remember(context) {
+        context.getSharedPreferences(DETAILS_PREFS, Context.MODE_PRIVATE)
+    }
+    var notifyEnabled by remember(work?.workKey()) {
+        mutableStateOf(work?.let { notifyPrefs.getBoolean(notifyKey(it), false) } ?: false)
+    }
 
     // Abre a Biblioteca filtrada por um género (1.3.4): grava o género
     // nas preferências da Biblioteca (para valer mesmo que o app seja
@@ -380,23 +399,61 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
             }
         }
         work != null -> {
+            val progress = state.progress
+            val progressNumber = progress?.chapterNumber
+            val isAnime = isAnimeSource(work.source)
+            val totalKnown = totalCount(work, state)
+            // Subtítulo do hero (variante C): os dois primeiros géneros +
+            // o total conhecido. Sem géneros nem total, o extraInfo da obra.
+            val heroSubtitle = run {
+                val parts = mutableListOf<String>()
+                parts += work.genres.take(2)
+                if (totalKnown > 0) parts += totalLabel(work.source, totalKnown)
+                if (parts.isEmpty() && work.extraInfo.isNotBlank()) parts += work.extraInfo
+                parts.joinToString(" · ")
+            }
+            // Capítulos que ainda dá para baixar (exclui baixados e novels sem imagens).
+            val remainingToDownload = if (isAnime) {
+                emptyList()
+            } else {
+                state.chapters.filter { chapter ->
+                    val key = downloadManager.chapterKey(work, chapter)
+                    key !in state.downloadedKeys && chapter.id !in state.noImageChapters
+                }
+            }
+            // Alvo do "Ler agora": o próximo por ler/ver (1.3.6) ou, sem
+            // progresso, o primeiro da lista; null sem lista carregada.
+            val readNowChapter = if (isAnime) {
+                null
+            } else if (progress != null) {
+                nextUnreadChapter(state.chapters, progress.chapterNumber)
+            } else {
+                state.chapters.minByOrNull { it.number }
+            }
+            val watchNowEpisode = if (!isAnime) {
+                null
+            } else if (progress != null) {
+                nextUnwatchedEpisode(state.episodes, progress.chapterNumber)
+            } else {
+                state.episodes.minByOrNull { it.number }
+            }
+
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                // Header: capa grande com gradiente, título por cima.
+                // Hero (variante C): arte em ecrã cheio, voltar e favorito
+                // por cima, título + subtítulo em baixo sobre gradiente.
                 item {
-                    Box {
+                    Box(modifier = Modifier.fillMaxWidth().height(360.dp)) {
                         AsyncImage(
                             model = work.coverUrl,
                             contentDescription = "Capa de ${work.title}",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(340.dp)
+                                .fillMaxSize()
                                 .background(SurfaceVariant)
                         )
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(340.dp)
+                                .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
@@ -412,44 +469,88 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(8.dp)
-                                .clip(RoundedCornerShape(50))
+                                .clip(CircleShape)
                                 .background(Color(0x990D0D17))
                         ) {
                             Icon(Icons.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = { viewModel.toggleFavorite() },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x990D0D17))
+                        ) {
+                            Icon(
+                                imageVector = if (state.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (state.isFavorite) "Remover dos favoritos" else "Favoritar",
+                                tint = if (state.isFavorite) DetailsTeal else Color.White
+                            )
                         }
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(16.dp)
                         ) {
-                            Text(text = work.title, style = MaterialTheme.typography.headlineLarge)
-                            if (work.extraInfo.isNotBlank()) {
+                            Text(
+                                text = work.title,
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (heroSubtitle.isNotBlank()) {
                                 Text(
-                                    text = work.extraInfo,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = heroSubtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
-                            // Selos (1.3.5) por baixo do título: só o que existe
-                            // de verdade — status, fonte e total de capítulos ou
-                            // episódios. Sem ano nem visualizações: o modelo Work
-                            // não tem esses dados. Sem avaliação: as fontes não
-                            // devolvem nota.
-                            val totalKnown = totalCount(work, state)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(top = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (work.status.isNotBlank()) {
-                                    InfoChip(work.status)
-                                }
-                                InfoChip(sourceDisplayName(work.source))
-                                if (totalKnown > 0) {
-                                    InfoChip(totalLabel(work.source, totalKnown))
-                                }
+                        }
+                    }
+                }
+
+                // Miniatura + géneros + pílula de status (variante C).
+                // Sem avaliação: as fontes não devolvem nota nem número de
+                // avaliações — não se inventa "4.5 (12 mil)".
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        AsyncImage(
+                            model = work.coverUrl,
+                            contentDescription = "Capa de ${work.title}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 104.dp, height = 148.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(SurfaceVariant)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (work.genres.isNotEmpty()) {
+                                Text(
+                                    text = work.genres.joinToString(", "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = sourceDisplayName(work.source),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            if (work.status.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                StatusPill(text = "✓ ${work.status}")
                             }
                         }
                     }
@@ -464,7 +565,7 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             work.genres.forEach { genre ->
@@ -501,16 +602,16 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 }
 
-                // Selo de progresso + botão Continuar (só mangá/manhwa — anime tem o seu abaixo).
-                // "Lido até" = último capítulo lido; "Continuar" = o próximo por ler
-                // (1.3.6: antes o botão reabria o capítulo já lido e, com o progresso
-                // do backup acima da lista da fonte, não fazia nada).
-                val progress = state.progress
-                if (progress != null && !isAnimeSource(work.source)) {
-                    item {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                // Selo de progresso + "Ler agora" + linha de ações (variante C).
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        if (progress != null) {
                             Text(
-                                text = "Lido até o cap. ${formatChapterNumber(progress.chapterNumber)}",
+                                text = if (isAnime) {
+                                    "Assistido até o ep. ${formatChapterNumber(progress.chapterNumber)}"
+                                } else {
+                                    "Lido até o cap. ${formatChapterNumber(progress.chapterNumber)}"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Accent,
                                 modifier = Modifier
@@ -518,94 +619,116 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     .background(Accent.copy(alpha = 0.15f))
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
-                            val continueChapter = nextUnreadChapter(state.chapters, progress.chapterNumber)
-                            if (continueChapter != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
-                                    onClick = {
-                                        WorkStore.currentChapter = continueChapter
-                                        navController.navigate(Routes.READER)
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Continuar — Cap. ${formatChapterNumber(continueChapter.number)}")
-                                }
-                            }
+                            Spacer(modifier = Modifier.height(12.dp))
                         }
-                    }
-                }
-                // Anime: episódio assistido + botão Continuar para o player.
-                // "Assistido até" = último episódio visto; "Continuar" = o próximo
-                // por ver (1.3.6: antes o botão mostrava e abria o episódio já
-                // assistido, apesar de o código já calcular o próximo).
-                if (progress != null && isAnimeSource(work.source)) {
-                    item {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(
-                                text = "Assistido até o ep. ${formatChapterNumber(progress.chapterNumber)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Accent,
+                        val targetChapter = readNowChapter
+                        if (targetChapter != null) {
+                            Button(
+                                onClick = {
+                                    WorkStore.currentChapter = targetChapter
+                                    navController.navigate(Routes.READER)
+                                },
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Accent.copy(alpha = 0.15f))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                            val continueEpisode = nextUnwatchedEpisode(state.episodes, progress.chapterNumber)
-                            if (continueEpisode != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                                    .fillMaxWidth()
+                                    .height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DetailsTeal,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text(
+                                    text = "Ler agora",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
+                        } else {
+                            val targetEpisode = watchNowEpisode
+                            if (targetEpisode != null) {
                                 Button(
                                     onClick = {
-                                        WorkStore.currentEpisode = continueEpisode
+                                        WorkStore.currentEpisode = targetEpisode
                                         navController.navigate(Routes.PLAYER)
                                     },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DetailsTeal,
+                                        contentColor = Color.White
+                                    )
                                 ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Continuar — Ep. ${formatChapterNumber(continueEpisode.number)}")
+                                    Text(
+                                        text = "Assistir agora",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-
-                // Favoritar + Compartilhar (1.3.5).
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = { viewModel.toggleFavorite() },
-                            modifier = Modifier.weight(1f)
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            Icon(
-                                imageVector = if (state.isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = null
+                            if (!isAnime) {
+                                DetailsActionItem(
+                                    icon = Icons.Filled.Download,
+                                    label = if (state.downloadingAll) "Baixando..." else "Baixar",
+                                    onClick = { viewModel.downloadAll() },
+                                    enabled = !state.downloadingAll && remainingToDownload.isNotEmpty()
+                                )
+                            }
+                            DetailsActionItem(
+                                icon = Icons.Filled.Share,
+                                label = "Compartilhar",
+                                onClick = { shareWork(work) }
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (state.isFavorite) "Favoritado" else "Favoritar")
+                            DetailsActionItem(
+                                icon = if (notifyEnabled) Icons.Filled.Notifications else Icons.Filled.NotificationsNone,
+                                label = "Notificar",
+                                onClick = {
+                                    notifyEnabled = !notifyEnabled
+                                    notifyPrefs.edit()
+                                        .putBoolean(notifyKey(work), notifyEnabled)
+                                        .apply()
+                                }
+                            )
                         }
-                        OutlinedButton(
-                            onClick = { shareWork(work) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Compartilhar")
+                        if (state.downloadError != null) {
+                            Text(
+                                text = "Falha no download: ${state.downloadError}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
                         }
                     }
                 }
 
                 // Lista de capítulos ou episódios.
-                if (isAnimeSource(work.source)) {
+                if (isAnime) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(text = "Episódios", style = MaterialTheme.typography.titleLarge)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Episódios",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { chapterSearchVisible = !chapterSearchVisible }) {
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = "Buscar episódio",
+                                        tint = DetailsTeal
+                                    )
+                                }
+                            }
                             Text(
                                 text = "O app deteta o vídeo e toca no player do app.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -621,12 +744,14 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                 )
                             }
                             // Busca de episódio (1.3.5): filtra por número ou nome.
-                            Spacer(modifier = Modifier.height(8.dp))
-                            ChapterSearchField(
-                                query = chapterQuery,
-                                onQueryChange = { chapterQuery = it },
-                                label = "Buscar episódio..."
-                            )
+                            if (chapterSearchVisible || chapterQuery.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                ChapterSearchField(
+                                    query = chapterQuery,
+                                    onQueryChange = { chapterQuery = it },
+                                    label = "Buscar episódio..."
+                                )
+                            }
                         }
                     }
                     if (state.isLoading) {
@@ -644,11 +769,13 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         matchesQuery(episode.number, episode.name, chapterQuery)
                     }
                     items(filteredEpisodes) { episode ->
-                        EpisodeRow(episode) {
+                        EpisodeRow(
+                            episode = episode,
+                            isWatched = progressNumber != null && episode.number <= progressNumber
+                        ) {
                             WorkStore.currentEpisode = episode
                             navController.navigate(Routes.PLAYER)
                         }
-                        Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     }
                     val episodesError = state.episodesError
                     if (episodesError != null) {
@@ -676,7 +803,6 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                     }
                 } else {
                     item {
-                        val progress = state.progress
                         // Total conhecido só depois de a lista carregar; antes disso
                         // não se mostra nada (nunca "0 capítulos").
                         val totalChapters = state.chapters.size
@@ -687,16 +813,24 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         } else {
                             state.chapters.count { it.number > progress.chapterNumber }
                         }
-                        // Capítulos que ainda dá para baixar (exclui baixados e novels sem imagens).
-                        val remainingToDownload = state.chapters.filter { chapter ->
-                            val key = downloadManager.chapterKey(work, chapter)
-                            key !in state.downloadedKeys && chapter.id !in state.noImageChapters
-                        }
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(
-                                text = "Capítulos",
-                                style = MaterialTheme.typography.titleLarge
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Capítulos",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { chapterSearchVisible = !chapterSearchVisible }) {
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = "Buscar capítulo",
+                                        tint = DetailsTeal
+                                    )
+                                }
+                            }
                             if (totalChapters > 0 && unreadCount != null) {
                                 Text(
                                     text = chapterCountLabel(totalChapters, unreadCount, progress != null),
@@ -711,36 +845,15 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                                     color = Accent
                                 )
                             }
-                            if (remainingToDownload.isNotEmpty()) {
+                            // Busca de capítulo (1.3.5): filtra por número ou nome.
+                            if (chapterSearchVisible || chapterQuery.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                FilledTonalButton(
-                                    onClick = { viewModel.downloadAll() },
-                                    enabled = !state.downloadingAll,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Filled.Download, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        if (state.downloadingAll) "Baixando..."
-                                        else "Baixar todos (${remainingToDownload.size})"
-                                    )
-                                }
-                            }
-                            if (state.downloadError != null) {
-                                Text(
-                                    text = "Falha no download: ${state.downloadError}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(top = 4.dp)
+                                ChapterSearchField(
+                                    query = chapterQuery,
+                                    onQueryChange = { chapterQuery = it },
+                                    label = "Buscar capítulo..."
                                 )
                             }
-                            // Busca de capítulo (1.3.5): filtra por número ou nome.
-                            Spacer(modifier = Modifier.height(8.dp))
-                            ChapterSearchField(
-                                query = chapterQuery,
-                                onQueryChange = { chapterQuery = it },
-                                label = "Buscar capítulo..."
-                            )
                         }
                     }
                     if (state.isLoading) {
@@ -771,12 +884,13 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
                         ChapterRow(
                             chapter = chapter,
                             downloadState = downloadState,
+                            isRead = progressNumber != null && chapter.number <= progressNumber,
+                            coverUrl = work.coverUrl,
                             onDownloadClick = { viewModel.downloadChapter(chapter) }
                         ) {
                             WorkStore.currentChapter = chapter
                             navController.navigate(Routes.READER)
                         }
-                        Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     }
                     val chaptersError = state.chaptersError
                     if (chaptersError != null) {
@@ -806,11 +920,27 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
 
                 // Sugestões (1.3.5): obras da mesma fonte com géneros em comum.
                 // Sem nota: as fontes não devolvem avaliação. Secção escondida
-                // quando a lista está vazia.
+                // quando a lista está vazia. "Ver mais" abre a Buscar.
                 if (state.suggestions.isNotEmpty()) {
                     item {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(text = "Sugestões", style = MaterialTheme.typography.titleLarge)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Sugestões",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { navController.navigate(Routes.SEARCH) }) {
+                                    Text(
+                                        text = "Ver mais >",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = DetailsTeal
+                                    )
+                                }
+                            }
                             Spacer(modifier = Modifier.height(12.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(state.suggestions) { suggestion ->
@@ -832,6 +962,293 @@ fun DetailsScreen(navController: NavController, repository: LibraryRepository) {
     }
 }
 
+/** Verde-água da variante C (1.3.7): botão "Ler agora", destaques e ícones. */
+private val DetailsTeal = AccentTeal.primary
+
+/** Verde do selo "Lido"/"Assistido" da variante C. */
+private val ReadGreen = Color(0xFF4ADE80)
+
+/** Preferências locais da tela de detalhes (só o "Notificar" por obra). */
+private const val DETAILS_PREFS = "details_prefs"
+
+/** Chave da preferência "Notificar" de uma obra. */
+private fun notifyKey(work: Work): String = "notify_${work.workKey()}"
+
+/** Pílula de status teal com contorno (ex.: "✓ Concluído") — só com o status real da obra. */
+@Composable
+private fun StatusPill(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = DetailsTeal,
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, DetailsTeal, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
+}
+
+/** Ação circular com rótulo da variante C (Baixar / Compartilhar / Notificar). */
+@Composable
+private fun DetailsActionItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .border(1.dp, DetailsTeal.copy(alpha = 0.5f), CircleShape)
+                .background(SurfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (enabled) DetailsTeal else muted,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else muted
+        )
+    }
+}
+
+@Composable
+private fun ChapterRow(
+    chapter: Chapter,
+    downloadState: ChapterDownloadUi,
+    isRead: Boolean,
+    coverUrl: String?,
+    onDownloadClick: () -> Unit,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Faixa teal à esquerda (variante C).
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(DetailsTeal)
+        )
+        AsyncImage(
+            model = coverUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp)
+                .size(width = 48.dp, height = 64.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(SurfaceVariant)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = if (chapter.name.isNotBlank()) chapter.name else "Capítulo ${formatChapterNumber(chapter.number)}",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val date = formatDateBr(chapter.dateMillis)
+            if (date.isNotEmpty()) {
+                Text(
+                    text = date,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        // Estado à direita: a baixar com progresso / "Lido" / baixado /
+        // botão circular de download / sem imagens (novel).
+        Box(modifier = Modifier.padding(end = 12.dp)) {
+            when {
+                downloadState is ChapterDownloadUi.Downloading -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = DetailsTeal
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${downloadState.done}/${downloadState.total}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                isRead -> {
+                    Text(
+                        text = "Lido",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ReadGreen
+                    )
+                }
+                downloadState == ChapterDownloadUi.Downloaded -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = "Baixado",
+                            tint = Accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Baixado",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Accent
+                        )
+                    }
+                }
+                downloadState == ChapterDownloadUi.NotDownloaded -> {
+                    IconButton(onClick = onDownloadClick) {
+                        Icon(
+                            Icons.Filled.Download,
+                            contentDescription = "Baixar capítulo para ler offline",
+                            tint = DetailsTeal
+                        )
+                    }
+                }
+                downloadState == ChapterDownloadUi.NoImages -> {
+                    Text(
+                        text = "Sem imagens",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(episode: Episode, isWatched: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface)
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(DetailsTeal)
+        )
+        Box(
+            modifier = Modifier
+                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp)
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Secondary.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Secondary)
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = if (episode.name.isNotBlank()) episode.name else "Episódio ${formatChapterNumber(episode.number)}",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val date = formatDateBr(episode.dateMillis)
+            if (date.isNotEmpty()) {
+                Text(
+                    text = date,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (isWatched) {
+            Text(
+                text = "Assistido",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold
+                ),
+                color = ReadGreen,
+                modifier = Modifier.padding(end = 12.dp)
+            )
+        }
+    }
+}
+
+/** Campo de busca de capítulo/episódio por cima da lista. */
+@Composable
+private fun ChapterSearchField(query: String, onQueryChange: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(label) },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        singleLine = true
+    )
+}
+
+/** Cartão de sugestão (variante C): capa + título sobre cartão. */
+@Composable
+private fun SuggestionCard(work: Work, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(140.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Surface)
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = work.coverUrl,
+            contentDescription = "Capa de ${work.title}",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp)
+                .background(SurfaceVariant)
+        )
+        Text(
+            text = work.title,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(10.dp)
+        )
+    }
+}
+
 /** Mensagem de falha de carregamento: usa o erro da fonte quando ela o diz (ex.: GoldenManga fora do ar), genérica nos outros casos. */
 private fun loadErrorMessage(source: SourceId, e: Exception): String {
     val raw = e.message.orEmpty()
@@ -849,142 +1266,6 @@ private fun chapterCountLabel(total: Int, unread: Int, hasProgress: Boolean): St
     return if (unread == 1) "$totalLabel · 1 não lido" else "$totalLabel · $unread não lidos"
 }
 
-@Composable
-private fun ChapterRow(
-    chapter: Chapter,
-    downloadState: ChapterDownloadUi,
-    onDownloadClick: () -> Unit,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Primary.copy(alpha = 0.2f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = formatChapterNumber(chapter.number),
-                style = MaterialTheme.typography.titleMedium,
-                color = Secondary
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = if (chapter.name.isNotBlank()) chapter.name else "Capítulo ${formatChapterNumber(chapter.number)}",
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val date = formatDateBr(chapter.dateMillis)
-            if (date.isNotEmpty()) {
-                Text(
-                    text = date,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        // Download offline: por baixar / a baixar com progresso / baixado / sem imagens.
-        when (downloadState) {
-            ChapterDownloadUi.NotDownloaded -> {
-                IconButton(onClick = onDownloadClick) {
-                    Icon(
-                        Icons.Filled.Download,
-                        contentDescription = "Baixar capítulo para ler offline",
-                        tint = Secondary
-                    )
-                }
-            }
-            is ChapterDownloadUi.Downloading -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = Secondary
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "${downloadState.done}/${downloadState.total}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            ChapterDownloadUi.Downloaded -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = "Baixado",
-                        tint = Accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Baixado",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Accent
-                    )
-                }
-            }
-            ChapterDownloadUi.NoImages -> {
-                Text(
-                    text = "Sem imagens",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EpisodeRow(episode: Episode, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Secondary.copy(alpha = 0.2f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Secondary)
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = if (episode.name.isNotBlank()) episode.name else "Episódio ${formatChapterNumber(episode.number)}",
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val date = formatDateBr(episode.dateMillis)
-            if (date.isNotEmpty()) {
-                Text(
-                    text = date,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-/** true para a fonte de anime (AnimeFire, 1.3.6). */
 private fun isAnimeSource(source: SourceId): Boolean = source == SourceId.ANIMEFIRE
 
 /** Total conhecido de capítulos/episódios: o guardado na obra, ou o tamanho da lista já carregada; 0 = desconhecido (não se mostra). */
@@ -1046,57 +1327,3 @@ private fun matchesQuery(number: Float, name: String, query: String): Boolean {
     return formatChapterNumber(number).contains(q) || name.lowercase().contains(q)
 }
 
-/** Selo pequeno de informação (status, fonte, total) — texto sobre fundo suave. */
-@Composable
-private fun InfoChip(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    )
-}
-
-/** Campo de busca de capítulo/episódio por cima da lista. */
-@Composable
-private fun ChapterSearchField(query: String, onQueryChange: (String) -> Unit, label: String) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text(label) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        singleLine = true
-    )
-}
-
-/** Cartão de sugestão: capa + título, sem nota (não há dados de avaliação). */
-@Composable
-private fun SuggestionCard(work: Work, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .width(120.dp)
-            .clickable(onClick = onClick)
-    ) {
-        AsyncImage(
-            model = work.coverUrl,
-            contentDescription = "Capa de ${work.title}",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(170.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceVariant)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = work.title,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}

@@ -1,6 +1,7 @@
 package com.multifontes.leitor.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,21 +18,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -43,7 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -60,7 +67,6 @@ import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
 import com.multifontes.leitor.ui.nav.WorkStore
 import com.multifontes.leitor.ui.nav.workKey
-import com.multifontes.leitor.ui.theme.Primary
 import com.multifontes.leitor.ui.theme.Surface
 import com.multifontes.leitor.ui.theme.SurfaceVariant
 import kotlinx.coroutines.async
@@ -333,6 +339,19 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
     }
 }
 
+/**
+ * Teal da identidade da tela Anime (variante C, 1.3.7): fundo azul-marinho
+ * escuro do tema + teal. `val` simples (não constante): Color() não é
+ * expressão constante e declará-la como constante quebra o build.
+ */
+private val AnimeTeal = Color(0xFF14B8A6)
+
+/**
+ * Tela Anime — variante C (Ousada, 1.3.7): topo com busca e avatar, hero em
+ * carrossel, abas do tracker, "Meus animes", faixa da semana, chips de tema
+ * e grade "Atualizados hoje". Fonte AnimeFire; géneros em português.
+ * A bottom nav é a partilhada do NavGraph — não é desenhada aqui.
+ */
 @Composable
 fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
     val factory = remember(repository) {
@@ -414,32 +433,67 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
             TrackerFilter.WANT_TO_SEE -> state.wantToSee
         }
     }
-    // "Continuar assistindo": primeiro anime do tracker com progresso.
-    val continueWatching = remember(state.tracker) {
-        state.tracker.firstOrNull { it.watched > 0 }
+    // Tracker por chave, para o hero saber se a obra já está acompanhada.
+    val trackerByKey = remember(state.tracker) {
+        state.tracker.associateBy { it.workKey }
     }
 
+    val popular = filtered(state.popular)
+    val latest = filtered(state.latest)
+    // Hero: em alta; se o filtro esvaziar o popular, cai para os atualizados.
+    val heroWorks = (if (popular.isNotEmpty()) popular else latest).take(5)
+    val heroPagerState = rememberPagerState(pageCount = { heroWorks.size })
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = "Animes",
-            style = MaterialTheme.typography.displayMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(16.dp)
-        )
-        Text(
-            text = "AnimeFire — o vídeo toca no player do app",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
+        // Topo: título + busca + avatar (decorativo, sem perfil no app).
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Animes",
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = { navController.navigate(Routes.SEARCH) }) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = "Buscar animes",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .border(2.dp, AnimeTeal, CircleShape)
+                    .background(Surface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.Person,
+                    contentDescription = null,
+                    tint = AnimeTeal,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
 
         when {
             state.isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Primary)
+                    CircularProgressIndicator(color = AnimeTeal)
                 }
             }
             state.error != null -> {
+                // Local val: `state.error` é propriedade delegada (`by`) —
+                // smart cast não vale nela; o val local é que é seguro.
+                val errorMessage = state.error ?: "Erro ao carregar."
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -448,7 +502,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = state.error ?: "Erro ao carregar.",
+                        text = errorMessage,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -457,15 +511,52 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
             }
             else -> {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    // "Continuar assistindo": próximo episódio real + barra de progresso.
-                    if (continueWatching != null) {
-                        item { SectionHeader(title = "Continuar assistindo") }
+                    // Hero em carrossel: arte grande, título, próximo episódio
+                    // real (quando acompanhado) e botão circular teal de play.
+                    if (heroWorks.isNotEmpty()) {
                         item {
-                            ContinueWatchingCard(
-                                item = continueWatching,
-                                onClick = { openNextEpisode(continueWatching) },
-                                isLoading = isContinuing
-                            )
+                            HorizontalPager(
+                                state = heroPagerState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(232.dp)
+                                    .padding(horizontal = 16.dp)
+                            ) { page ->
+                                val work = heroWorks[page]
+                                val tracked = trackerByKey[work.workKey()]
+                                HeroCard(
+                                    work = work,
+                                    subtitle = heroSubtitle(work, tracked),
+                                    isLoading = isContinuing,
+                                    onPlay = {
+                                        if (tracked != null) openNextEpisode(tracked) else openWork(work)
+                                    },
+                                    onClick = { openWork(work) }
+                                )
+                            }
+                        }
+                        // Bolinhas de paginação por baixo do hero.
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                repeat(heroWorks.size) { index ->
+                                    val isCurrent = index == heroPagerState.currentPage
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 3.dp)
+                                            .size(if (isCurrent) 10.dp else 8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isCurrent) AnimeTeal
+                                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                            )
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -493,32 +584,61 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
 
-                    // Filtro por estado do tracker.
+                    // Abas do tracker: Assistindo / Concluídos / Quero ver.
                     if (state.tracker.isNotEmpty() || state.wantToSee.isNotEmpty()) {
-                        item { SectionHeader(title = "Meus animes") }
                         item {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
                             ) {
-                                items(TrackerFilter.entries.size) { index ->
-                                    val filterItem = TrackerFilter.entries[index]
-                                    FilterChip(
-                                        selected = state.trackerFilter == filterItem,
-                                        onClick = { viewModel.selectTrackerFilter(filterItem) },
-                                        label = { Text(filterItem.label) }
-                                    )
+                                TrackerFilter.entries.forEach { filter ->
+                                    val selected = state.trackerFilter == filter
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { viewModel.selectTrackerFilter(filter) }
+                                            .padding(vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = filter.label,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) AnimeTeal
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .width(56.dp)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(if (selected) AnimeTeal else Color.Transparent)
+                                        )
+                                    }
                                 }
                             }
                         }
-                        items(filteredTracker) { item ->
-                            TrackerCard(
-                                item = item,
-                                onClick = { openTrackerItem(item) },
-                                onAdjust = { delta -> viewModel.adjustEpisode(item, delta) }
-                            )
-                        }
-                        if (filteredTracker.isEmpty()) {
+
+                        // "Meus animes": cartões com capa, título e barra de progresso.
+                        item { SectionHeader(title = "Meus animes") }
+                        if (filteredTracker.isNotEmpty()) {
+                            item {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(filteredTracker) { item ->
+                                        TrackerMiniCard(
+                                            item = item,
+                                            onClick = { openTrackerItem(item) },
+                                            onAdjust = { delta -> viewModel.adjustEpisode(item, delta) }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -543,7 +663,55 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
 
-                    // Chips de tema/género.
+                    // Faixa da semana: a API não devolve dia de lançamento, por
+                    // isso o rótulo é "Esta semana" com a contagem real de
+                    // atualizados — não "SÁB", que seria inventado.
+                    if (latest.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Surface)
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.padding(end = 12.dp)) {
+                                    Text(
+                                        text = "Esta semana",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AnimeTeal
+                                    )
+                                    Text(
+                                        text = "${latest.size} lançamentos",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                LazyRow(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(latest.take(9)) { work ->
+                                        AsyncImage(
+                                            model = work.coverUrl,
+                                            contentDescription = "Capa de ${work.title}",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(SurfaceVariant)
+                                                .clickable { openWork(work) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Chips de tema/género (em português).
                     if (genres.isNotEmpty()) {
                         item { SectionHeader(title = "Temas") }
                         item {
@@ -552,86 +720,46 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 item {
-                                    FilterChip(
+                                    ThemeChip(
+                                        label = "Todos",
                                         selected = selectedGenre == null,
-                                        onClick = { viewModel.selectGenre(null) },
-                                        label = { Text("Todos") }
+                                        onClick = { viewModel.selectGenre(null) }
                                     )
                                 }
                                 items(genres) { genre ->
-                                    FilterChip(
+                                    ThemeChip(
+                                        label = translateAnimeGenre(genre),
                                         selected = selectedGenre == genre,
-                                        onClick = { viewModel.selectGenre(genre) },
-                                        label = { Text(translateAnimeGenre(genre)) }
+                                        onClick = { viewModel.selectGenre(genre) }
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Grade de categorias (os 9 géneros mais frequentes).
-                    if (genres.isNotEmpty()) {
-                        item { SectionHeader(title = "Categorias") }
-                        item {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                genres.take(9).chunked(3).forEach { row ->
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        row.forEach { genre ->
-                                            OutlinedButton(
-                                                onClick = { viewModel.selectGenre(genre) },
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    text = translateAnimeGenre(genre),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        // Completa a linha quando não há 3 géneros.
-                                        repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    val popular = filtered(state.popular)
-                    val latest = filtered(state.latest)
-                    if (popular.isNotEmpty()) {
-                        item { SectionHeader(title = if (selectedGenrePt == null) "Em alta — AnimeFire" else "Em alta — AnimeFire — $selectedGenrePt") }
-                        item {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(popular) { work ->
-                                    WorkCard(work = work, onClick = { openWork(work) }, modifier = Modifier.width(120.dp))
-                                }
-                            }
-                        }
-                    }
+                    // "Atualizados hoje": grade de 2 colunas com cartões grandes e selo NOVO.
                     if (latest.isNotEmpty()) {
-                        item { SectionHeader(title = if (selectedGenrePt == null) "Atualizados hoje — AnimeFire" else "Atualizados hoje — AnimeFire — $selectedGenrePt") }
                         item {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
+                            SectionHeader(
+                                title = if (selectedGenrePt == null) "Atualizados hoje" else "Atualizados hoje — $selectedGenrePt"
+                            )
+                        }
+                        items(latest.chunked(2)) { row ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(latest) { work ->
-                                    WorkCard(
+                                row.forEach { work ->
+                                    AnimeGridCard(
                                         work = work,
                                         onClick = { openWork(work) },
-                                        modifier = Modifier.width(120.dp),
-                                        badgeText = "NOVO"
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
+                                // Completa a linha quando só há 1 obra.
+                                repeat(2 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                             }
                         }
                     }
@@ -656,119 +784,246 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
     }
 }
 
-/** "Continuar assistindo": próximo episódio real e barra de progresso (1.3.5). */
+/**
+ * Legenda do hero: próximo episódio real quando o anime está acompanhado;
+ * senão os géneros (em português) ou o estado. A API não devolve dia de
+ * lançamento, por isso não há "Lança sábado" inventado.
+ */
+private fun heroSubtitle(work: Work, tracked: TrackerItem?): String {
+    if (tracked != null) return "Próximo: EP ${tracked.watched.toInt() + 1}"
+    val genreText = work.genres.take(3).joinToString(" · ") { translateAnimeGenre(it) }
+    if (genreText.isNotBlank()) return genreText
+    return work.status.ifBlank { "AnimeFire" }
+}
+
+/** Hero do carrossel: arte grande com gradiente, título, legenda e play teal. */
 @Composable
-private fun ContinueWatchingCard(item: TrackerItem, onClick: () -> Unit, isLoading: Boolean = false) {
+private fun HeroCard(
+    work: Work,
+    subtitle: String,
+    isLoading: Boolean,
+    onPlay: () -> Unit,
+    onClick: () -> Unit
+) {
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = Surface),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
             .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             AsyncImage(
-                model = item.coverUrl,
-                contentDescription = "Capa de ${item.title}",
+                model = work.coverUrl,
+                contentDescription = "Capa de ${work.title}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(width = 56.dp, height = 76.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .fillMaxSize()
                     .background(SurfaceVariant)
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            // Gradiente na base para o título respirar sobre a arte.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0xE60D0D17))
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 16.dp, end = 88.dp)
+            ) {
                 Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = work.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Próximo: EP ${item.watched.toInt() + 1}",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (item.total > 0) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { (item.watched / item.total).coerceIn(0f, 1f) },
-                        color = Primary,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "EP ${item.watched.toInt()}/${item.total}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
             if (isLoading) {
-                CircularProgressIndicator(color = Primary, modifier = Modifier.size(24.dp))
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                        .size(56.dp)
+                )
             } else {
-                IconButton(onClick = onClick) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "Continuar assistindo ${item.title}")
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(AnimeTeal)
+                        .clickable(onClick = onPlay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = "Assistir ${work.title}",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
             }
         }
     }
 }
 
-/** Cartão do tracker: capa, título, "EP x/y" e botões −/+ do episódio assistido. */
+/** Cartão do tracker ("Meus animes"): capa, título, barra de progresso e −/+. */
 @Composable
-private fun TrackerCard(item: TrackerItem, onClick: () -> Unit, onAdjust: (Float) -> Unit) {
+private fun TrackerMiniCard(item: TrackerItem, onClick: () -> Unit, onAdjust: (Float) -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Surface),
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .width(150.dp)
             .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column(modifier = Modifier.padding(10.dp)) {
             AsyncImage(
                 model = item.coverUrl,
                 contentDescription = "Capa de ${item.title}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(width = 56.dp, height = 76.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .fillMaxWidth()
+                    .height(132.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(SurfaceVariant)
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            if (item.total > 0) {
+                LinearProgressIndicator(
+                    progress = { (item.watched / item.total).coerceIn(0f, 1f) },
+                    color = AnimeTeal,
+                    trackColor = SurfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (item.total > 0) {
                         "EP ${item.watched.toInt()}/${item.total}"
                     } else {
                         "EP ${item.watched.toInt()}"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-            IconButton(onClick = { onAdjust(-1f) }) {
-                Icon(Icons.Filled.Remove, contentDescription = "Um episódio a menos")
-            }
-            IconButton(onClick = { onAdjust(1f) }) {
-                Icon(Icons.Filled.Add, contentDescription = "Um episódio a mais")
+                IconButton(
+                    onClick = { onAdjust(-1f) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Remove,
+                        contentDescription = "Um episódio a menos",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { onAdjust(1f) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = "Um episódio a mais",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
+    }
+}
+
+/** Chip de tema: teal cheio quando selecionado, contorno teal quando não. */
+@Composable
+private fun ThemeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (selected) {
+                    Modifier.background(AnimeTeal)
+                } else {
+                    Modifier.border(1.dp, AnimeTeal, RoundedCornerShape(16.dp))
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** Cartão grande da grade "Atualizados hoje": capa com selo NOVO e título. */
+@Composable
+private fun AnimeGridCard(work: Work, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
+        Box {
+            AsyncImage(
+                model = work.coverUrl,
+                contentDescription = "Capa de ${work.title}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(SurfaceVariant)
+            )
+            Text(
+                text = "NOVO",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AnimeTeal)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = work.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

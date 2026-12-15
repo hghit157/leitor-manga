@@ -2,6 +2,7 @@ package com.multifontes.leitor.ui.screens
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,19 +30,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.HourglassEmpty
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
@@ -55,7 +54,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -118,6 +116,13 @@ private const val KEY_CATEGORY = "category"
 const val KEY_GENRE = "genre"
 /** Secção "Filtros" da Biblioteca expandida (1.3.4); recolhida por defeito. */
 const val KEY_FILTERS_EXPANDED = "filters_expanded"
+
+/**
+ * Identidade da variante B (1.3.7, mockup biblioteca-b): azul-marinho
+ * escuro + teal. São `val` (não `const val`): Color(...) não é
+ * constante de compilação.
+ */
+private val LibraryTeal = Color(0xFF14B8A6)
 
 /** Filtro de categoria própria: todas as categorias. */
 private const val CATEGORY_ALL = -2L
@@ -384,7 +389,6 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     // não iniciados. "baixados" continua à parte — é outra dimensão
     // (uma obra lida pode estar baixada ou não). Rótulo único "lendo"
     // nos dois sítios (linha e diálogo "Estatísticas").
-    val downloadedKeysSet = downloadedWorkKeys.toSet()
     val readWorkKeys = progress.map { it.workKey }.toSet()
     fun isCompleted(fav: FavoriteEntity): Boolean {
         val last = lastProgressByWork[fav.workKey] ?: return false
@@ -394,7 +398,6 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     val statsReading = kindFavorites.count { it.workKey in readWorkKeys && !isCompleted(it) }
     val statsCompleted = kindFavorites.count { isCompleted(it) }
     val statsNotStarted = kindFavorites.count { it.workKey !in readWorkKeys }
-    val statsDownloaded = kindFavorites.count { it.workKey in downloadedKeysSet }
 
     // Contagem do cabeçalho (1.3.2): o total da biblioteca aparece SEMPRE,
     // nas duas abas, mesmo sem filtro nenhum — era o que faltava na 1.3.1,
@@ -423,53 +426,37 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Cabeçalho da variante B (1.3.7, mockup biblioteca-b): título
+        // enorme + subtítulo com a contagem real da biblioteca.
         Text(
             text = "Biblioteca",
-            style = MaterialTheme.typography.displayMedium,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
+            style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp)
         )
         Text(
             text = countText,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)
         )
-        // Seletor Mangás | Animes (1.3.1): fica acima das tabs Favoritos/
-        // Histórico e vale para as duas — é uma linha de chips, como os
-        // filtros que já existem, sem mexer no layout atual. Cada chip
-        // mostra a contagem (1.3.2), para o total estar sempre à vista.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            LibraryKind.values().forEach { option ->
-                val count = when (option) {
-                    LibraryKind.ALL -> favorites.size
-                    LibraryKind.MANGA -> mangaCount
-                    LibraryKind.ANIME -> animeCount
-                }
-                FilterChip(
-                    selected = kind == option,
-                    onClick = { kind = option; savePrefs() },
-                    label = { Text("${option.label} ($count)") }
-                )
-            }
-        }
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Favoritos") }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Histórico") }
-            )
-        }
+        // Pílulas Mangás | Animes (1.3.7, variante B): "Todas" cheia em
+        // teal quando ativa, as outras só com contorno teal. Mesma
+        // lógica de antes (kind + contagens reais) — só a apresentação
+        // mudou de FilterChip para pílulas grandes.
+        LibraryKindPills(
+            kind = kind,
+            totalCount = favorites.size,
+            mangaCount = mangaCount,
+            animeCount = animeCount,
+            onKindChange = { kind = it; savePrefs() }
+        )
+        // Abas Favoritos / Histórico (1.3.7, variante B): a ativa fica
+        // em teal com sublinhado teal; a inativa fica sobre uma
+        // pastilha cinzenta. Mesma lógica de antes (selectedTab).
+        LibraryTabsRow(
+            selectedTab = selectedTab,
+            onTabChange = { selectedTab = it }
+        )
 
         when (selectedTab) {
             0 -> {
@@ -501,17 +488,25 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                             manageCategoriesOpen = true
                         }
                     )
-                    // Linha de estatísticas (1.3.5, mockup v2): obras, lendo,
-                    // concluídos, não iniciados e baixados, com contagens reais.
-                    LibraryStatsRow(
-                        total = statsTotal,
-                        reading = statsReading,
-                        completed = statsCompleted,
-                        notStarted = statsNotStarted,
-                        downloaded = statsDownloaded
+                    // Linha de estatísticas (1.3.7, variante B): uma só
+                    // linha centrada com as contagens reais — os números
+                    // fecham (total = lendo + concluídos + não iniciados).
+                    // Substitui os cinco cartões da 1.3.5; "baixados" sai
+                    // daqui (é outra dimensão) mas continua a existir como
+                    // filtro ("Só baixados") no painel de filtros.
+                    Text(
+                        text = "${countLabel(statsTotal)} · $statsReading lendo · " +
+                            "$statsCompleted concluídos · $statsNotStarted não iniciados",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                     )
-                    // Barra compacta (1.3.4): ordenação + botão "Filtros"
-                    // (mostra o filtro ativo) + grade/lista, numa só linha.
+                    // Barra de ações (1.3.7, variante B): Ordenar
+                    // (contorno) + Filtros (teal cheio) + Buscar
+                    // (contorno, abre a tela de busca) + grade/lista.
                     LibraryToolbar(
                         sort = sort,
                         onSortChange = { sort = it; savePrefs() },
@@ -519,7 +514,8 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         filtersExpanded = filtersExpanded,
                         onFiltersToggle = { filtersExpanded = !filtersExpanded; savePrefs() },
                         gridMode = gridMode,
-                        onGridModeChange = { gridMode = it; savePrefs() }
+                        onGridModeChange = { gridMode = it; savePrefs() },
+                        onSearchClick = { navController.navigate(Routes.SEARCH) }
                     )
                     // Linha "Selecionar" (1.3.5, mockup v2): entra no modo
                     // de seleção; em modo de seleção mostra o "X" para
@@ -570,10 +566,10 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     } else if (gridMode) {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
+                            columns = GridCells.Fixed(4),
                             contentPadding = PaddingValues(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             items(visible, key = { it.workKey }) { fav ->
@@ -939,56 +935,125 @@ fun LibraryScreen(navController: NavController, repository: LibraryRepository) {
 }
 
 /**
- * Linha de estatísticas da Biblioteca (1.3.5, mockup v2): cinco
- * cartões compactos — obras, lendo, concluídos, não iniciados,
- * baixados — com as contagens reais calculadas pela tela. Os números
- * fecham: obras = lendo + concluídos + não iniciados (baixados é
- * outra dimensão e não entra na soma).
+ * Pílulas Mangás × Animes da variante B (1.3.7): três pílulas grandes
+ * numa linha — a ativa cheia em teal com texto branco, as outras só
+ * com contorno teal. Cada uma mostra a contagem real.
  */
 @Composable
-private fun LibraryStatsRow(total: Int, reading: Int, completed: Int, notStarted: Int, downloaded: Int) {
+private fun LibraryKindPills(
+    kind: LibraryKind,
+    totalCount: Int,
+    mangaCount: Int,
+    animeCount: Int,
+    onKindChange: (LibraryKind) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.Book, count = total, label = "obras")
-        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.MenuBook, count = reading, label = "lendo")
-        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.CheckCircle, count = completed, label = "concluídos")
-        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.HourglassEmpty, count = notStarted, label = "não iniciados")
-        StatCell(modifier = Modifier.weight(1f), icon = Icons.Filled.Download, count = downloaded, label = "baixados")
+        LibraryKind.values().forEach { option ->
+            val count = when (option) {
+                LibraryKind.ALL -> totalCount
+                LibraryKind.MANGA -> mangaCount
+                LibraryKind.ANIME -> animeCount
+            }
+            val selected = kind == option
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        if (selected) LibraryTeal else Color.Transparent
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        color = if (selected) LibraryTeal else LibraryTeal.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(28.dp)
+                    )
+                    .clickable { onKindChange(option) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "${option.label} ($count)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) {
+                        Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
-/** Um cartão da linha de estatísticas: ícone, número e rótulo, centrados. */
+/**
+ * Abas Favoritos / Histórico da variante B (1.3.7): a ativa fica em
+ * teal com sublinhado teal de 4 dp; a inativa fica sobre uma pastilha
+ * cinzenta (surfaceVariant) com texto apagado.
+ */
 @Composable
-private fun StatCell(modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, label: String) {
-    Column(
-        modifier = modifier
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant,
-                RoundedCornerShape(12.dp)
-            )
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+private fun LibraryTabsRow(selectedTab: Int, onTabChange: (Int) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+        LibraryTab(
+            label = "Favoritos",
+            selected = selectedTab == 0,
+            onClick = { onTabChange(0) },
+            modifier = Modifier.weight(1f)
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            // (1.3.6) Cinco cartões em vez de quatro: o rótulo pode
-            // partir em duas linhas ("não / iniciados") em vez de
-            // ser cortado com reticências.
-            maxLines = 2,
-            overflow = TextOverflow.Visible,
-            textAlign = TextAlign.Center
+        LibraryTab(
+            label = "Histórico",
+            selected = selectedTab == 1,
+            onClick = { onTabChange(1) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+/** Uma aba da variante B: pastilha cinzenta quando inativa, texto teal + sublinhado teal quando ativa. */
+@Composable
+private fun LibraryTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (selected) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) {
+                    LibraryTeal
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(
+                    if (selected) LibraryTeal else Color.Transparent,
+                    RoundedCornerShape(2.dp)
+                )
         )
     }
 }
@@ -1169,9 +1234,11 @@ private fun CategoryTab(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Barra compacta da Biblioteca (1.3.4): ordenação + botão "Filtros"
- * (com o filtro ativo no rótulo) + grade/lista, numa só linha. O resto
- * dos filtros vive na secção recolhível ([LibraryFilterPanel]).
+ * Barra de ações da Biblioteca, variante B (1.3.7): Ordenar (contorno,
+ * com menu) + Filtros (teal cheio, com o filtro ativo no rótulo) +
+ * Buscar (contorno, abre a tela de busca) + grade/lista (teal quando
+ * está em grade). O resto dos filtros vive na secção recolhível
+ * ([LibraryFilterPanel]).
  */
 @Composable
 private fun LibraryToolbar(
@@ -1181,17 +1248,19 @@ private fun LibraryToolbar(
     filtersExpanded: Boolean,
     onFiltersToggle: () -> Unit,
     gridMode: Boolean,
-    onGridModeChange: (Boolean) -> Unit
+    onGridModeChange: (Boolean) -> Unit,
+    onSearchClick: () -> Unit
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box {
-            TextButton(onClick = { sortMenuExpanded = true }) {
+            OutlinedButton(onClick = { sortMenuExpanded = true }) {
                 Icon(Icons.Filled.Sort, contentDescription = null)
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(sort.label)
@@ -1211,8 +1280,16 @@ private fun LibraryToolbar(
                 }
             }
         }
-        Spacer(modifier = Modifier.weight(1f))
-        TextButton(onClick = onFiltersToggle) {
+        Button(
+            onClick = onFiltersToggle,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = LibraryTeal,
+                contentColor = Color.White
+            ),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.weight(1f)
+        ) {
             Icon(Icons.Filled.FilterList, contentDescription = null)
             Spacer(modifier = Modifier.width(4.dp))
             Text(
@@ -1223,10 +1300,16 @@ private fun LibraryToolbar(
             Spacer(modifier = Modifier.width(4.dp))
             Text(text = if (filtersExpanded) "▾" else "▸")
         }
+        OutlinedButton(onClick = onSearchClick) {
+            Icon(Icons.Filled.Search, contentDescription = null)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Buscar")
+        }
         IconButton(onClick = { onGridModeChange(!gridMode) }) {
             Icon(
                 imageVector = if (gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
-                contentDescription = if (gridMode) "Ver como lista" else "Ver como grade"
+                contentDescription = if (gridMode) "Ver como lista" else "Ver como grade",
+                tint = if (gridMode) LibraryTeal else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -1620,11 +1703,12 @@ private fun FavoriteEntity.toWork(): Work = Work(
 )
 
 /**
- * Cartão de favorito com o total de capítulos por baixo (1.3.0) e o selo de
- * progresso/total por cima da capa (1.3.2); toque longo entra no modo
- * selecionar (1.3.5) — a atribuição de categoria de uma obra passou para
- * a barra inferior do modo de seleção. Em modo de seleção mostra uma
- * checkbox no canto da capa e o toque alterna a seleção.
+ * Cartão de favorito (1.3.7, variante B): só o título por baixo da
+ * capa, como no mockup — o total de capítulos continua no selo da capa
+ * (via badgeText) e nos detalhes da obra. Selo de progresso/total por
+ * cima da capa (1.3.2); toque longo entra no modo selecionar (1.3.5).
+ * Em modo de seleção mostra uma checkbox no canto da capa e o toque
+ * alterna a seleção.
  */
 @Composable
 private fun FavoriteCard(
@@ -1637,22 +1721,12 @@ private fun FavoriteCard(
     onToggleSelect: () -> Unit = {}
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            WorkCard(
-                work = fav.toWork(),
-                onClick = onClick,
-                badgeText = badgeText,
-                onLongClick = onLongClick
-            )
-            if (fav.totalChapters > 0) {
-                Text(
-                    text = if (fav.totalChapters == 1) "1 cap." else "${fav.totalChapters} caps.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-        }
+        WorkCard(
+            work = fav.toWork(),
+            onClick = onClick,
+            badgeText = badgeText,
+            onLongClick = onLongClick
+        )
         if (selectionMode) {
             Checkbox(
                 checked = selected,
