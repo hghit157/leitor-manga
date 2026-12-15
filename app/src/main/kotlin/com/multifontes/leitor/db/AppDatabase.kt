@@ -6,7 +6,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Banco de dados local do app (Room), versão 6.
+ * Banco de dados local do app (Room), versão 7.
  * Tabelas: favorites, progress, history, downloads e categories.
  *
  * v2 (1.2.0): history.detailUrl — a URL da página de detalhes, para o
@@ -26,6 +26,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * "Categorias" da Biblioteca. Nasce vazio para os favoritos antigos e é
  * preenchido quando a obra é favoritada, quando os detalhes são abertos
  * ou pelo preenchimento em segundo plano da Biblioteca.
+ * v7 (1.3.6): remoção do Animes Online — apaga TODAS as linhas com
+ * source = 'ANIME' de favorites, progress, history e downloads (o
+ * rastreamento do Fool Night e qualquer favorito dessa fonte somem
+ * junto). Sem perda de dados fora do ANIME; o AnimeFire é a única
+ * fonte de anime que resta.
  */
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -79,9 +84,20 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Remoção do Animes Online (1.3.6): apaga o rastreamento e os
+        // favoritos dessa fonte; nada fora de source = 'ANIME' é tocado.
+        db.execSQL("DELETE FROM favorites WHERE source = 'ANIME'")
+        db.execSQL("DELETE FROM progress WHERE source = 'ANIME'")
+        db.execSQL("DELETE FROM history WHERE source = 'ANIME'")
+        db.execSQL("DELETE FROM downloads WHERE source = 'ANIME'")
+    }
+}
+
 @Database(
     entities = [FavoriteEntity::class, ProgressEntity::class, HistoryEntity::class, DownloadedChapterEntity::class, CategoryEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
