@@ -2,6 +2,18 @@
 
 ## Novidades da 1.3.7 (15/12/2026) — CÓDIGO PRONTO, POR PUBLICAR
 
+> **Build 161 FALHOU (15/12 ~00:52, run 49466318316, head a62d00f,
+> 57 s, "1 error"):** `PlayerScreen.kt:329` — `group.getFormat(it)`
+> não existe em `Tracks.Group` (Media3 1.6.1); o certo é
+> `group.getTrackFormat(it)` (confirmado por `javap` no
+> `media3-common-1.6.1-classes.jar`). **Corrigido em 15/12 ~01:15
+> (1 linha).** Republicar SÓ `PlayerScreen.kt` + este `STATUS.md`;
+> o build novo é a run a acompanhar (a 161 fica como falhada).
+> O compile-check local continua inconclusivo por cascata, mas o
+> diff dos logs prova que a correção não cria erro novo (os 70
+> erros a mais no re-check são cascata do `contentResolver` no
+> `BackupManager.kt`, artefacto da invocação local).
+>
 > Estado: **código pronto localmente, versionCode 11, versionName
 > "1.3.7".** Layouts aprovados pelo usuário em 15/12 ~00:34
 > (método dele: mockup aprovado primeiro, depois implementa):
