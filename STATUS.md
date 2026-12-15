@@ -1,6 +1,6 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-## Novidades da 1.3.7 (15/12/2026) — CÓDIGO PRONTO, POR PUBLICAR
+## Novidades da 1.3.7 (15/12/2026) — ENTREGUE
 
 > **Build 161 FALHOU (15/12 ~00:52, run 49466318316, head a62d00f,
 > 57 s, "1 error"):** `PlayerScreen.kt:329` — `group.getFormat(it)`
@@ -24,8 +24,9 @@
 > `ReaderScreen.kt`, `SettingsScreen.kt`, `PlayerScreen.kt`,
 > `NavGraph.kt` (aba ativa teal), `Changelog.kt` (entrada 1.3.7),
 > `app/build.gradle.kts` (versionCode 11, "1.3.7"), `STATUS.md`.
-> **Nada publicado ainda — falta publicar, acompanhar o build no
-> GitHub Actions, baixar e verificar o APK.**
+> **ENTREGUE em 15/12 ~06:48: build 164 passou (head e13250b), APK
+> verificada com androguard (1.3.7/vc11, "Otaku Life", cert
+> B7731E47…F7484F, 24.164.335 bytes, md5 c2997b74ddc935f526690458f93b0a71).**
 >
 > **Início — variante C (HomeScreen.kt, reescrita).** Hero "EM
 > DESTAQUE" com arte grande, título + géneros e botão teal
