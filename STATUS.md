@@ -1,8 +1,23 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-## Novidades da 1.3.6 (14/12/2026, noite) — BUILD 153 FALHOU, CORREÇÃO A REPUBLICAR
+## Novidades da 1.3.6 (14/12/2026, noite) — ENTREGUE
 
-> Build 153 (run 49432069443, head eaf3cbd) FALHOU em `:app:compileDebugKotlin`: `MOBILE_USER_AGENT` sem definição em PlayerScreen.kt:248 e :612 — a constante vivia no código do Animes Online apagado. Corrigido com `ApiClient.USER_AGENT` (mesmo user agent móvel do resto do app, usado também pelo AnimeFireApi). Só PlayerScreen.kt muda; republicar e rebuildar.
+> Estado: **build passou e APK 1.3.6 verificada e entregue
+> (14/12 ~21:15)**. versionCode 10, versionName "1.3.6". Build 155
+> (run 49434529404, head 46c4dd3) — success (~4m 51s). A correção do
+> build 153 (run 49432069443, head eaf3cbd — FALHOU em
+> `:app:compileDebugKotlin`: `MOBILE_USER_AGENT` sem definição em
+> PlayerScreen.kt:248 e :612, constante que vivia no código do Animes
+> Online apagado; corrigido com `ApiClient.USER_AGENT`, commits
+> 5041ddd e 46c4dd3) resolveu a falha de compilação. APK baixada do
+> artefato `leitor-debug-apk` (24.082.411 bytes) e verificada com
+> androguard: package `com.multifontes.leitor`, versionName 1.3.6,
+> versionCode 10, app_name "Otaku Life", certificado SHA-256
+> B7731E4722A547BB5B8327159E7C2307BBA084C2AA548D49C1CEB1EAF9F7484F
+> (mesma keystore das versões anteriores). APK guardada em
+> `~/workspace/leitor-1.3.6.apk` e entregue em 14/12 ~21:15.
+> AnimeFire continua sem validação ao vivo (Cloudflare 403 a partir
+> da VM); primeiro teste fica por conta do celular dele.
 
 > Estado: **código pronto localmente (coordenador + 5 agentes), versionCode
 > 10, versionName "1.3.6".** Correções do teste da 1.3.5 pelo usuário
