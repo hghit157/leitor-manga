@@ -36,7 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +54,7 @@ import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.multifontes.leitor.data.api.Sources
 import com.multifontes.leitor.data.repo.LibraryRepository
+import com.multifontes.leitor.model.Episode
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
 import com.multifontes.leitor.ui.nav.Routes
@@ -66,6 +70,95 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/**
+ * Géneros do AnimeFire em português (1.3.6). A API devolve os géneros em
+ * inglês (AFAnime.genres / hero.genres — valores livres do site, sem enum
+ * no AnimeFireApi.kt); valores sem tradução ficam como estão. Géneros +18
+ * (Ecchi, Erotica, Hentai) ficam de fora de propósito.
+ */
+private val animeGenrePt: Map<String, String> = mapOf(
+    "Action" to "Ação",
+    "Adventure" to "Aventura",
+    "Adult Cast" to "Elenco adulto",
+    "Anthropomorphic" to "Antropomórfico",
+    "Avant Garde" to "Vanguarda",
+    "Award Winning" to "Premiado",
+    "CGDCT" to "CGDCT",
+    "Childcare" to "Cuidado infantil",
+    "Combat Sports" to "Esporte de combate",
+    "Comedy" to "Comédia",
+    "Crossdressing" to "Crossdressing",
+    "Delinquents" to "Delinquentes",
+    "Demons" to "Demônios",
+    "Detective" to "Detetive",
+    "Drama" to "Drama",
+    "Educational" to "Educacional",
+    "Fantasy" to "Fantasia",
+    "Gag Humor" to "Humor",
+    "Game" to "Jogos",
+    "Gore" to "Gore",
+    "Gourmet" to "Gourmet",
+    "High Stakes Game" to "Jogos de aposta",
+    "Historical" to "Histórico",
+    "Horror" to "Terror",
+    "Idols" to "Ídolos",
+    "Isekai" to "Isekai",
+    "Iyashikei" to "Iyashikei",
+    "Josei" to "Josei",
+    "Kids" to "Infantil",
+    "Love Polygon" to "Triângulo amoroso",
+    "Magical Sex Shift" to "Troca de sexo mágica",
+    "Mahou Shoujo" to "Mahou Shoujo",
+    "Martial Arts" to "Artes marciais",
+    "Mecha" to "Mecha",
+    "Medical" to "Médico",
+    "Military" to "Militar",
+    "Music" to "Música",
+    "Mystery" to "Mistério",
+    "Mythology" to "Mitologia",
+    "Organized Crime" to "Crime organizado",
+    "Otaku Culture" to "Cultura otaku",
+    "Parody" to "Paródia",
+    "Performing Arts" to "Artes cênicas",
+    "Pets" to "Animais",
+    "Police" to "Policial",
+    "Psychological" to "Psicológico",
+    "Racing" to "Corrida",
+    "Reincarnation" to "Reencarnação",
+    "Reverse Harem" to "Harém reverso",
+    "Romance" to "Romance",
+    "Romantic Subtext" to "Subtexto romântico",
+    "Samurai" to "Samurai",
+    "School" to "Escolar",
+    "Sci-Fi" to "Ficção científica",
+    "SciFi" to "Ficção científica",
+    "Seinen" to "Seinen",
+    "Shoujo" to "Shoujo",
+    "Shounen" to "Shounen",
+    "Showbiz" to "Showbiz",
+    "Slice of Life" to "Cotidiano",
+    "Space" to "Espacial",
+    "Sports" to "Esporte",
+    "Strategy Game" to "Jogo de estratégia",
+    "Super Power" to "Superpoderes",
+    "Supernatural" to "Sobrenatural",
+    "Survival" to "Sobrevivência",
+    "Suspense" to "Suspense",
+    "Team Sports" to "Esporte em equipe",
+    "Thriller" to "Suspense",
+    "Time Travel" to "Viagem no tempo",
+    "Vampire" to "Vampiros",
+    "Video Game" to "Videogame",
+    "Visual Arts" to "Artes visuais",
+    "Workplace" to "Trabalho"
+)
+
+/** Traduz um género do AnimeFire para português; sem tradução, devolve o original. */
+private fun translateAnimeGenre(genre: String): String =
+    animeGenrePt[genre]
+        ?: animeGenrePt.entries.firstOrNull { it.key.equals(genre, ignoreCase = true) }?.value
+        ?: genre
+
 /** Um anime acompanhado: episódio assistido e total conhecido (0 = desconhecido). */
 data class TrackerItem(
     val workKey: String,
@@ -74,8 +167,15 @@ data class TrackerItem(
     val detailUrl: String,
     val watched: Float,
     val total: Int,
-    /** Fonte do anime (ANIME ou ANIMEFIRE, 1.3.5). */
-    val source: SourceId = SourceId.ANIME
+    /** Fonte do anime (AnimeFire, única fonte de anime na 1.3.6). */
+    val source: SourceId = SourceId.ANIMEFIRE
+)
+
+/** Próximo episódio resolvido para o "Continuar assistindo" abrir direto no player. */
+data class NextEpisode(
+    val work: Work,
+    val episodes: List<Episode>,
+    val episode: Episode
 )
 
 /** Filtro do tracker "Meus animes" (1.3.5), com dados reais do Room. */
@@ -94,7 +194,9 @@ data class AnimeUiState(
     val wantToSee: List<TrackerItem> = emptyList(),
     val trackerFilter: TrackerFilter = TrackerFilter.WATCHING,
     val selectedGenre: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** Falha da fonte AnimeFire (mensagem da exceção); a tela mostra-a inline com retry. */
+    val animeFireError: String? = null
 )
 
 class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
@@ -105,11 +207,11 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
     init {
         load()
         // Tracker: progresso de anime guardado no Room + título/capa do histórico.
-        // "Quero ver": favoritos de anime (ANIME/ANIMEFIRE) sem entrada de progresso.
+        // "Quero ver": favoritos de anime (ANIMEFIRE) sem entrada de progresso.
         viewModelScope.launch {
             combine(repository.progress(), repository.history(), repository.favorites()) { progress, history, favorites ->
                 val byKey = history.associateBy { it.workKey }
-                val animeSources = setOf(SourceId.ANIME.name, SourceId.ANIMEFIRE.name)
+                val animeSources = setOf(SourceId.ANIMEFIRE.name)
                 val tracker = progress.filter { it.source in animeSources }
                     .distinctBy { it.workKey }
                     .mapNotNull { p ->
@@ -149,24 +251,27 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
 
     fun load() {
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null) }
-            try {
-                val popular = async { Sources.anime.popular(1) }
-                // "Atualizados hoje": latest do Animes Online E do AnimeFire.
-                val latest = async {
-                    val fromAnime = runCatching { Sources.anime.latest(1) }.getOrDefault(emptyList())
-                    val fromFire = runCatching { Sources.animeFire.latest(1) }.getOrDefault(emptyList())
-                    (fromAnime + fromFire).distinctBy { w -> w.workKey() }
-                }
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        popular = popular.await(),
-                        latest = latest.await()
-                    )
-                }
-            } catch (e: Exception) {
-                _state.update { it.copy(isLoading = false, error = "Não foi possível carregar os animes.") }
+            _state.update { it.copy(isLoading = true, error = null, animeFireError = null) }
+            // AnimeFire é a única fonte de anime (1.3.6): cada lista falha
+            // por si — uma falha nunca some em silêncio nem apaga a outra.
+            val popularDeferred = async { runCatching { Sources.animeFire.popular(1) } }
+            val latestDeferred = async { runCatching { Sources.animeFire.latest(1) } }
+            val popularResult = popularDeferred.await()
+            val latestResult = latestDeferred.await()
+            val fireError = popularResult.exceptionOrNull()?.message
+                ?: latestResult.exceptionOrNull()?.message
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    popular = popularResult.getOrDefault(emptyList()),
+                    latest = latestResult.getOrDefault(emptyList()),
+                    animeFireError = fireError,
+                    error = if (popularResult.isFailure && latestResult.isFailure) {
+                        "Não foi possível carregar os animes."
+                    } else {
+                        null
+                    }
+                )
             }
         }
     }
@@ -199,6 +304,33 @@ class AnimeViewModel(private val repository: LibraryRepository) : ViewModel() {
             runCatching { repository.setEpisodeNumber(work, newWatched, item.total) }
         }
     }
+
+    /**
+     * Resolve o próximo episódio de um item do tracker (assistido + 1) para
+     * o "Continuar assistindo" abrir direto no player. Null = sem próximo
+     * episódio (tudo visto) ou falha a carregar os detalhes — a tela cai
+     * para os detalhes nesses casos.
+     */
+    suspend fun resolveNextEpisode(item: TrackerItem): NextEpisode? {
+        val work = Work(
+            id = item.workKey.substringAfter(":"),
+            source = item.source,
+            title = item.title,
+            coverUrl = item.coverUrl,
+            description = "",
+            genres = emptyList(),
+            status = "",
+            detailUrl = item.detailUrl,
+            extraInfo = ""
+        )
+        return runCatching {
+            val (fullWork, episodes) = Sources.animeFire.details(work)
+            val episode = episodes.firstOrNull { it.number == item.watched + 1f }
+                ?: episodes.firstOrNull { it.number > item.watched }
+                ?: return@runCatching null
+            NextEpisode(work = fullWork, episodes = episodes, episode = episode)
+        }.getOrNull()
+    }
 }
 
 @Composable
@@ -212,6 +344,8 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
     }
     val viewModel: AnimeViewModel = viewModel(factory = factory)
     val state by viewModel.state.collectAsState()
+    val continueScope = rememberCoroutineScope()
+    var isContinuing by remember { mutableStateOf(false) }
 
     fun openWork(work: Work) {
         WorkStore.work = work
@@ -236,6 +370,29 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
         )
     }
 
+    /**
+     * "Continuar assistindo": abre o PRÓXIMO episódio (assistido + 1) direto
+     * no player, consistente com o rótulo "Próximo: EP n". Sem próximo
+     * episódio ou se a fonte falhar, cai para os detalhes.
+     */
+    fun openNextEpisode(item: TrackerItem) {
+        if (isContinuing) return
+        continueScope.launch {
+            isContinuing = true
+            val next = viewModel.resolveNextEpisode(item)
+            isContinuing = false
+            if (next != null) {
+                WorkStore.work = next.work
+                WorkStore.chapters = emptyList()
+                WorkStore.episodes = next.episodes
+                WorkStore.currentEpisode = next.episode
+                navController.navigate(Routes.PLAYER)
+            } else {
+                openTrackerItem(item)
+            }
+        }
+    }
+
     // Géneros reais das obras carregadas, por frequência — chips e grade usam só estes.
     val genres = remember(state.popular, state.latest) {
         (state.popular + state.latest).flatMap { it.genres }
@@ -244,6 +401,8 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
             .take(12).map { it.key }
     }
     val selectedGenre = state.selectedGenre
+    // Nome em português do género selecionado (o filtro usa o valor original da API).
+    val selectedGenrePt = selectedGenre?.let(::translateAnimeGenre)
     fun filtered(works: List<Work>): List<Work> =
         if (selectedGenre == null) works else works.filter { selectedGenre in it.genres }
 
@@ -268,7 +427,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
             modifier = Modifier.padding(16.dp)
         )
         Text(
-            text = "Animes Online — o vídeo toca no player do app",
+            text = "AnimeFire — o vídeo toca no player do app",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp)
@@ -304,8 +463,33 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                         item {
                             ContinueWatchingCard(
                                 item = continueWatching,
-                                onClick = { openTrackerItem(continueWatching) }
+                                onClick = { openNextEpisode(continueWatching) },
+                                isLoading = isContinuing
                             )
+                        }
+                    }
+
+                    // Falha do AnimeFire: nunca some em silêncio — linha inline com retry.
+                    // Só aparece em falha parcial (em falha total a tela de erro já tem retry).
+                    if (state.animeFireError != null) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.errorContainer)
+                                    .clickable { viewModel.load() }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "AnimeFire: não foi possível carregar — tocar para tentar de novo",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 
@@ -378,7 +562,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                                     FilterChip(
                                         selected = selectedGenre == genre,
                                         onClick = { viewModel.selectGenre(genre) },
-                                        label = { Text(genre) }
+                                        label = { Text(translateAnimeGenre(genre)) }
                                     )
                                 }
                             }
@@ -404,7 +588,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                                                 modifier = Modifier.weight(1f)
                                             ) {
                                                 Text(
-                                                    text = genre,
+                                                    text = translateAnimeGenre(genre),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -421,7 +605,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                     val popular = filtered(state.popular)
                     val latest = filtered(state.latest)
                     if (popular.isNotEmpty()) {
-                        item { SectionHeader(title = if (selectedGenre == null) "Em alta" else "Em alta — $selectedGenre") }
+                        item { SectionHeader(title = if (selectedGenrePt == null) "Em alta — AnimeFire" else "Em alta — AnimeFire — $selectedGenrePt") }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -434,7 +618,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
                         }
                     }
                     if (latest.isNotEmpty()) {
-                        item { SectionHeader(title = if (selectedGenre == null) "Atualizados hoje" else "Atualizados hoje — $selectedGenre") }
+                        item { SectionHeader(title = if (selectedGenrePt == null) "Atualizados hoje — AnimeFire" else "Atualizados hoje — AnimeFire — $selectedGenrePt") }
                         item {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -474,7 +658,7 @@ fun AnimeScreen(navController: NavController, repository: LibraryRepository) {
 
 /** "Continuar assistindo": próximo episódio real e barra de progresso (1.3.5). */
 @Composable
-private fun ContinueWatchingCard(item: TrackerItem, onClick: () -> Unit) {
+private fun ContinueWatchingCard(item: TrackerItem, onClick: () -> Unit, isLoading: Boolean = false) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Surface),
@@ -525,8 +709,12 @@ private fun ContinueWatchingCard(item: TrackerItem, onClick: () -> Unit) {
                     )
                 }
             }
-            IconButton(onClick = onClick) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Continuar assistindo ${item.title}")
+            if (isLoading) {
+                CircularProgressIndicator(color = Primary, modifier = Modifier.size(24.dp))
+            } else {
+                IconButton(onClick = onClick) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = "Continuar assistindo ${item.title}")
+                }
             }
         }
     }
