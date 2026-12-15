@@ -17,10 +17,13 @@ projeto MultiFontes. Chamava-se "Leitor" até à 1.3.4; renomeado para
   todos") para o armazenamento interno do app e ler sem rede; o leitor
   carrega do disco quando há download. Gestão em Ajustes → Downloads
   (espaço ocupado, apagar por obra ou tudo).
-- **Anime** — Animes Online, só listagem + player próprio no app
-  (ExoPlayer/Media3): o app deteta o stream do vídeo (.m3u8/.mp4) e
-  toca dentro do app com play/pausa, seek e tela cheia; sem link
-  detetado, o player do site roda no WebView. Aba Anime com tracker
+- **Anime** — AnimeFire, única fonte de anime desde a 1.3.6 (o Animes
+  Online foi removido): catálogo, busca e episódios pela API interna
+  (`api.animefire.one`, `?v=3`); o player próprio no app
+  (ExoPlayer/Media3) toca o stream HLS direto, com anterior/próximo
+  dentro do player, seletores de idioma (legendado/dublado) e de
+  qualidade (Auto + variantes do manifest); sem stream, o WebView com a
+  página do episódio é só fallback. Aba Anime com tracker
   "Meus animes" (progresso de episódios com botões +/−), chips de tema
   e grade de categorias.
 - **Biblioteca local** — favoritos, histórico e "Continuar lendo" (Room),
@@ -70,7 +73,8 @@ nem rehospedado:
   venda desde antes da 1.3.0): o cliente está implementado e deteta o
   parking, mas devolve erro claro — as obras dela não têm capítulos
   enquanto o site não voltar
-- Animes Online — WP REST `https://animesonline.io/wp-json/wp/v2`
+- AnimeFire — API interna `https://api.animefire.one` (todas as chamadas
+  com `?v=3`): catálogo, busca, detalhes e playback HLS
 
 ## Build
 
@@ -94,26 +98,20 @@ antes do build.
   direção RTL não muda a ordem (só o modo paginado inverte as páginas).
 - Idioma: vale após reiniciar o app. Home, Busca, Biblioteca, Detalhes,
   Anime, Player e WorkCard ainda têm textos fixos em português.
-- Player: o vídeo vem do embed do Animes Online (host anidrive.click,
-  página `token/<token>` — não é o ficheiro de vídeo). O app abre a
-  página do player direto no WebView; se o embed falhar (ex.: 404),
-  cai sozinho para a página do episódio, e se essa também falhar mostra
-  o erro com "Tentar de novo" e "Abrir no navegador". O app captura o
-  stream (.m3u8/.mp4) em runtime — desde a 1.3.2 com sondas JS no player
-  do site (vídeo, recursos carregados e HTML), classificação do link e
-  cabeçalhos/cookies do player — e toca no player próprio
-  (ExoPlayer/Media3 1.6.1) dentro do app; se o player do app falhar,
-  volta ao player do site e mostra o erro real. Se o stream não for
-  detetável (ex.: player por blob/MSE), só aparece o player do site.
-  token num link direto, por isso não há link sem o player carregar: se
-  o stream não for detetado, só o player do site aparece. O link pode
-  ser assinado e expirar — é capturado na hora, por episódio. O Arc
-  Player foi removido na 1.3.1 por decisão do usuário. O WebView tem
-  conteúdo misto e cookies de terceiros ligados, e o app permite
-  tráfego HTTP (`usesCleartextTraffic`), porque o stream do host pode
-  vir por HTTP.
+- Player: o vídeo vem da API do AnimeFire (`GET /episode/{id}?v=3` →
+  `streams[{audio,url}]`, URL-mestra HLS). O app toca o stream direto
+  no player próprio (ExoPlayer/Media3 1.6.1) dentro do app, com
+  anterior/próximo sem sair do player, idioma (legendado/dublado) e
+  qualidade (Auto + variantes do manifest), mantendo o ponto do vídeo
+  ao trocar; se o stream não resolver ou o player falhar, cai para o
+  WebView com a página do episódio (fallback) e mostra o erro real.
+  O Arc Player foi removido na 1.3.1 por decisão do usuário. O WebView
+  tem conteúdo misto e cookies de terceiros ligados, e o app permite
+  tráfego HTTP (`usesCleartextTraffic`), porque o stream pode vir por
+  HTTP.
 - Manhastro: capítulos de novel (`text: true`) não têm imagens.
-- Animes Online: dublados e legendados são entradas separadas no site.
+- AnimeFire: legendado e dublado são áudios do mesmo episódio
+  (`streams[].audio`), trocáveis no player sem perder o ponto.
 - Importação .tachibk: MangaFlix, Manhastro, Vegitoons, Império da
   Britânia, MangaFire e GoldenManga são reconhecidos; obras de outras
   fontes aparecem na lista de não importadas. Fora (re-checado na 1.3.0):
