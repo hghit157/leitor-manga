@@ -71,8 +71,6 @@ object WorkIdNormalizer {
             // GoldenManga: o id É o caminho (/mangabr/<slug>); o cliente
             // resolve-o contra o baseUrl. Não cortar o prefixo.
             SourceId.GOLDENMANGA -> path
-            // Anime não vem do backup .tachibk; não mexer.
-            SourceId.ANIME -> raw
             // AnimeFire: o id opaco já é o id da API.
             SourceId.ANIMEFIRE -> raw
         }
