@@ -53,6 +53,8 @@ data class AnimeFireStream(
     val introStartSec: Float?,
     val introEndSec: Float?,
     val variants: List<AnimeFireVariant>,
+    /** Áudios da resposta (ex. "legendado", "dublado") — alimenta o seletor de idioma. */
+    val availableAudios: List<String> = emptyList(),
 )
 
 @Serializable
@@ -249,7 +251,8 @@ class AnimeFireApi : AnimeSource {
      * playlist-mestra pode ter token/limite de tempo).
      *   1. GET /episode/{playbackRef}?v=3 -> streams[] (legendado/dublado).
      *   2. Escolhe o áudio pedido (dublado=true) ou legendado; sem stream
-     *      válido, devolve null (o player cai para o WebView).
+     *      válido, devolve null (o player cai para o WebView). Os áudios
+     *      disponíveis ficam em availableAudios (seletor de idioma).
      *   3. Baixa a playlist-mestra e extrai as variantes
      *      (#EXT-X-STREAM-INF: RESOLUTION + CODECS — a mestra tem variantes
      *      AV1 e H.264 a 720p); se a playlist não baixar, devolve na mesma
@@ -281,6 +284,7 @@ class AnimeFireApi : AnimeSource {
             introStartSec = null,
             introEndSec = null,
             variants = variants,
+            availableAudios = available.map { it.audio }.distinct(),
         )
     }
 
