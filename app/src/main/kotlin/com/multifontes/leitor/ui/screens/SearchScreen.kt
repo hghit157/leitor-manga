@@ -71,7 +71,6 @@ enum class SearchFilter(val label: String) {
     IMPERIO_BRITANNIA("Império"),
     MANGAFIRE("MangaFire"),
     GOLDENMANGA("GoldenManga"),
-    ANIME("Animes Online"),
     ANIMEFIRE("AnimeFire")
 }
 
@@ -125,14 +124,10 @@ class SearchViewModel : ViewModel() {
                                 runCatching { source.search(query, 1) }.getOrDefault(emptyList())
                             }
                         }
-                        val anime = async {
-                            runCatching { Sources.anime.search(query, 1) }.getOrDefault(emptyList())
-                        }
                         val animeFire = async {
                             runCatching { Sources.animeFire.search(query, 1) }.getOrDefault(emptyList())
                         }
                         found += manga.await()
-                        found += anime.await()
                         found += animeFire.await()
                     }
                     SearchFilter.MANGAFLIX -> found += Sources.mangaFlix.search(query, 1)
@@ -141,7 +136,6 @@ class SearchViewModel : ViewModel() {
                     SearchFilter.IMPERIO_BRITANNIA -> found += Sources.imperioBritannia.search(query, 1)
                     SearchFilter.MANGAFIRE -> found += Sources.mangaFire.search(query, 1)
                     SearchFilter.GOLDENMANGA -> found += Sources.goldenManga.search(query, 1)
-                    SearchFilter.ANIME -> found += Sources.anime.search(query, 1)
                     SearchFilter.ANIMEFIRE -> found += Sources.animeFire.search(query, 1)
                 }
                 _state.update {
