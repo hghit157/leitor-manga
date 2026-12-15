@@ -36,7 +36,7 @@ import com.multifontes.leitor.ui.screens.ReaderScreen
 import com.multifontes.leitor.ui.screens.SearchScreen
 import com.multifontes.leitor.ui.screens.SettingsScreen
 import com.multifontes.leitor.ui.theme.Primary
-import com.multifontes.leitor.ui.theme.Secondary
+import com.multifontes.leitor.ui.theme.AccentTeal
 import com.multifontes.leitor.ui.theme.Surface
 
 // Rotas do app.
@@ -104,9 +104,9 @@ fun NavGraph(
                             icon = { Icon(item.icon, contentDescription = label) },
                             label = { Text(label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Secondary,
-                                selectedTextColor = Secondary,
-                                indicatorColor = Primary.copy(alpha = 0.25f)
+                                selectedIconColor = AccentTeal.primary,
+                                selectedTextColor = AccentTeal.primary,
+                                indicatorColor = AccentTeal.primary.copy(alpha = 0.25f)
                             )
                         )
                     }
