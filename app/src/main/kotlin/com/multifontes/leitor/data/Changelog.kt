@@ -19,6 +19,21 @@ data class ChangelogEntry(
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.3.7",
+        points = listOf(
+            "Layouts novos nas 7 telas, como nos mockups aprovados: Início, Buscar, Biblioteca, Anime, Detalhes, Leitor e Ajustes",
+            "Início: destaque em banner grande, Continuar lendo em cartões com barra de progresso, Populares, Em andamento e Recomendados",
+            "Buscar: Em alta agora em cartões, géneros em grade, resultados em 2 colunas e filtros num painel aberto pelo botão flutuante",
+            "Biblioteca: 303 obras com as contas certas (185 lendo, 10 concluídos, 108 não iniciados), abas Favoritos/Histórico e grade de 4 colunas",
+            "Anime: carrossel em destaque com play, abas Assistindo/Concluídos/Quero ver, Temas em português e Atualizados hoje",
+            "Detalhes: arte em ecrã cheio no topo, botão Ler agora em largura total e capítulos em cartões",
+            "Leitor: barra lateral no topo direito e lista rápida de capítulos",
+            "Ajustes: tema em cartões grandes, cor de destaque em círculos e espaço de downloads real do aparelho",
+            "Player: botão Qualidade aparece sempre (legendado e dublado), com as qualidades do próprio vídeo; \"Episódio 2\" sem \".0\"",
+            "Aba ativa da barra inferior agora em verde-água"
+        )
+    ),
+    ChangelogEntry(
         version = "1.3.6",
         points = listOf(
             "Animes Online removido: a fonte saiu do app e o rastreamento e os favoritos dela foram apagados — o AnimeFire é agora a única fonte de anime",
