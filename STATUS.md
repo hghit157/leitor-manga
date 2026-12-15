@@ -1,6 +1,8 @@
 # Leitor — app Android standalone (mangá/manhwa + anime) — STATUS
 
-## Novidades da 1.3.6 (14/12/2026, noite) — CÓDIGO PRONTO, A PUBLICAR
+## Novidades da 1.3.6 (14/12/2026, noite) — BUILD 153 FALHOU, CORREÇÃO A REPUBLICAR
+
+> Build 153 (run 49432069443, head eaf3cbd) FALHOU em `:app:compileDebugKotlin`: `MOBILE_USER_AGENT` sem definição em PlayerScreen.kt:248 e :612 — a constante vivia no código do Animes Online apagado. Corrigido com `ApiClient.USER_AGENT` (mesmo user agent móvel do resto do app, usado também pelo AnimeFireApi). Só PlayerScreen.kt muda; republicar e rebuildar.
 
 > Estado: **código pronto localmente (coordenador + 5 agentes), versionCode
 > 10, versionName "1.3.6".** Correções do teste da 1.3.5 pelo usuário
