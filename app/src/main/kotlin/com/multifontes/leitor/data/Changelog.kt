@@ -19,6 +19,17 @@ data class ChangelogEntry(
 
 val CHANGELOG: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "1.3.6",
+        points = listOf(
+            "Animes Online removido: a fonte saiu do app e o rastreamento e os favoritos dela foram apagados — o AnimeFire é agora a única fonte de anime",
+            "AnimeFire visível: secção própria na aba Anime com o nome da fonte, selo da fonte nos cartões e erro visível quando a API falha (antes a falha sumia em silêncio)",
+            "Player: pular episódio fica dentro do player do app; seletores de idioma (legendado/dublado) e de qualidade (Auto + variantes do HLS), mantendo o ponto do vídeo",
+            "Biblioteca: chips de género com ordem estável e rótulos completos; estatísticas fecham (lendo + concluídos + não iniciados); painel de Filtros recolhido por defeito; contagem de Animes inclui os rastreados",
+            "Detalhes: capítulos sem \".0\" (\"Cap. 457\" em vez de \"457.0\"); \"Continuar\" abre o próximo capítulo/episódio por ver, não o já lido",
+            "Géneros de anime em português na aba Anime"
+        )
+    ),
+    ChangelogEntry(
         version = "1.3.5",
         points = listOf(
             "Nome novo: o app agora é Otaku Life (o pacote continua com.multifontes.leitor e a capa/ícone não mudam)",
