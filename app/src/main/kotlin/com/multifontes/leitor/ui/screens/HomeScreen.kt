@@ -63,6 +63,7 @@ import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.db.DownloadedChapterEntity
 import com.multifontes.leitor.db.FavoriteEntity
 import com.multifontes.leitor.db.HistoryEntity
+import com.multifontes.leitor.db.ProgressEntity
 import com.multifontes.leitor.db.genreList
 import com.multifontes.leitor.model.SourceId
 import com.multifontes.leitor.model.Work
