@@ -80,6 +80,7 @@ import androidx.navigation.NavController
 import com.multifontes.leitor.data.api.AnimeFireApi
 import com.multifontes.leitor.data.api.AnimeFireStream
 import com.multifontes.leitor.data.api.AnimeFireVariant
+import com.multifontes.leitor.data.api.ApiClient
 import com.multifontes.leitor.data.downloads.VideoDownload
 import com.multifontes.leitor.data.repo.LibraryRepository
 import com.multifontes.leitor.model.Episode
@@ -245,7 +246,7 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
         }
         if (cookies.isNotEmpty()) headers["Cookie"] = cookies.values.joinToString("; ")
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(MOBILE_USER_AGENT)
+            .setUserAgent(ApiClient.USER_AGENT)
             .setDefaultRequestProperties(headers)
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
@@ -609,7 +610,7 @@ fun PlayerScreen(navController: NavController, repository: LibraryRepository) {
                             // página HTTPS eram bloqueados em silêncio.
                             settings.mixedContentMode =
                                 WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            settings.userAgentString = MOBILE_USER_AGENT
+                            settings.userAgentString = ApiClient.USER_AGENT
                             // 1.3.1: a página do episódio pode precisar de
                             // cookies de terceiros (sessão/token).
                             CookieManager.getInstance().setAcceptCookie(true)
