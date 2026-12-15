@@ -8,7 +8,6 @@ package com.multifontes.leitor.model
 enum class SourceId {
     MANGAFLIX,
     MANHASTRO,
-    ANIME,
     /** AnimeFire (1.3.5): segunda fonte de anime, com player nativo via API interna. */
     ANIMEFIRE,
     VEGITOONS,
